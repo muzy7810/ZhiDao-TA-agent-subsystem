@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  backend:
+    name: 后端（lint + 冒烟）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: api/requirements.txt
+      - name: 安装依赖
+        run: pip install -r api/requirements.txt ruff
+      - name: Lint
+        run: ruff check api/app api/scripts
+      - name: 冒烟测试（SQLite，无需 PG/LLM Key）
+        run: python api/scripts/smoke_api.py
+
+  frontend:
+    name: 前端（构建）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: 安装依赖
+        working-directory: web
+        run: npm install
+      - name: 构建
+        working-directory: web
+        run: npm run build

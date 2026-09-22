@@ -1,0 +1,54 @@
+"""JWT 认证与 RBAC 依赖注入。"""
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from app.core.security import decode_token
+from app.database import get_db
+from app.models import Team, TeamMember, User
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    if credentials is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "未登录或凭证缺失")
+    payload = decode_token(credentials.credentials)
+    if payload is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "登录已过期，请重新登录")
+    user = db.get(User, int(payload["sub"]))
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不存在")
+    if user.status != "active":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "账号已被停用")
+    return user
+
+
+def require_roles(*roles: str):
+    def checker(user: User = Depends(get_current_user)) -> User:
+        if user.role not in roles:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "无权限执行该操作")
+        return user
+
+    return checker
+
+
+def get_student_team(db: Session, user: User) -> Team:
+    """学生 → 本组（会话归属上下文）。V0.1 会话相关接口仅面向学生。"""
+    if user.role != "student":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "V0.1 阶段会话功能面向学生账号开放")
+    row = (
+        db.query(TeamMember)
+        .filter(TeamMember.student_id == user.id)
+        .order_by(TeamMember.id.asc())
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "尚未归属任何课题组，请联系教师/助教建组")
+    team = db.get(Team, row.team_id)
+    if team is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "课题组不存在")
+    return team

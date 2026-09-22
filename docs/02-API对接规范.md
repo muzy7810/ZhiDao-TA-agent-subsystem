@@ -1,0 +1,100 @@
+# 02 · API 对接规范（前后端共同契约）
+
+> 任何接口变更 = 改代码 + 改本文档，同一 PR 内提交。
+> 自动文档：后端启动后访问 `http://localhost:8000/docs`（Swagger，可直接调试）。
+
+---
+
+## 一、基础约定
+
+| 项 | 约定 |
+|---|---|
+| 基础路径 | `/api/v1/...`（`settings.API_V1_PREFIX`） |
+| 数据格式 | 请求/响应均为 JSON（`Content-Type: application/json`），流式接口除外（SSE） |
+| 认证 | 登录换 JWT → 后续请求带 `Authorization: Bearer <token>`；token 有效期 12h |
+| 时间 | 响应中一律 ISO 8601 字符串（`2026-09-22T10:00:00`） |
+| ID | 一律整数（BIGINT），字符串形式的 id 无效 |
+
+## 二、HTTP 状态码与错误格式
+
+| 状态码 | 含义 | 前端处理 |
+|---|---|---|
+| 200 | 成功 | 正常消费 |
+| 400 | 参数错误/业务校验失败 | `ElMessage.error(detail)` |
+| 401 | 未登录/token 失效 | 清 token → 跳 `/login`（axios 拦截器已实现） |
+| 403 | 已登录但无权限/账号停用 | 提示，不跳转 |
+| 404 | 资源不存在（含跨组越权访问，一律 404 防探测） | 提示 |
+| 500 | 服务器异常 | 提示"服务异常" |
+
+错误响应统一 FastAPI 默认格式：
+
+```json
+{ "detail": "人话描述，可直接展示给用户" }
+```
+
+**约定**：`detail` 必须是可直接展示的中文（不是堆栈、不是英文字段名）。
+
+## 三、新增接口的标准步骤（后端）
+
+```text
+1. schema    app/schemas/<模块>.py     —— Pydantic 入参/出参模型
+2. router    app/api/<模块>.py         —— APIRouter(prefix="/<资源>", tags=["<模块>"])
+3. 注册      app/main.py               —— app.include_router(..., prefix=settings.API_V1_PREFIX)（一行）
+4. 权限      app/api/deps.py           —— 复用 get_current_user / require_roles("teacher","ta")
+5. 验证      /docs 手测 + smoke_api.py 补用例
+6. 文档      本文件「接口清单」补一行
+```
+
+命名：资源用**复数名词**（/sessions、/personas）；动作放子路径（`POST /progress/{team_id}/refresh`）；过滤参数用 query（`?include_archived=true`）。
+
+## 四、SSE 流式接口契约（对话类接口专用）
+
+请求仍是 `POST + JSON`，响应为 `text/event-stream`，事件格式：
+
+```text
+event: meta
+data: {"session_id": 1, "route": {"role_code": "deploy", "role_name": "部署工程师", "source": "l1"}}
+
+event: delta
+data: {"content": "增量文本…"}
+
+event: done
+data: {"session_id": 1, "role_code": "deploy", "tokens_in": 120, "tokens_out": 300}
+
+event: error
+data: {"message": "人话错误描述"}
+```
+
+- 事件顺序：`meta` → N×`delta` → `done` 或 `error`
+- `route.source` 枚举：`forced`（定向）/ `l1`（关键词路由）/ `l3`（LLM 路由）/ `keep`（多轮延续）/ `fallback`（兜底）
+- 前端解析器已实现：`web/src/api/chat.js` 的 `streamChat(body, handlers)`
+- **新增流式接口必须复用** `app/services/agent_runtime.py` 的 `sse_event()`，不要手拼字符串
+
+## 五、当前接口清单（V0.1 已实现）
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| POST | /api/v1/auth/login | 公开 | 登录，返回 token + must_change_password |
+| POST | /api/v1/auth/change-password | 登录 | 改密（首登强制） |
+| GET | /api/v1/teams/my | 登录 | 学生→本组；助教→所带组；教师→全部 |
+| GET | /api/v1/personas | 登录 | 9 张人设卡公开信息（不含 prompt 正文） |
+| POST | /api/v1/agent/chat | 学生 | 对话（自动路由/定向 role_code），SSE |
+| GET | /api/v1/sessions | 学生 | 本组会话列表 ?include_archived= |
+| PATCH | /api/v1/sessions/{id} | 学生 | 归档/恢复 {status} |
+| GET | /api/v1/sessions/{id}/messages | 学生 | 会话历史（组内共享） |
+| GET | /health | 公开 | 健康检查 |
+
+**规划中**（V0.2，代码感知模块见 docs/05 任务书）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | /api/v1/progress/{team_id}/repo | 绑定 Git 仓库（组内共享） |
+| POST | /api/v1/progress/{team_id}/refresh | 手动刷新，生成快照 |
+| GET | /api/v1/progress/{team_id}?limit=30 | 当前 + 历史快照列表 |
+
+## 六、前端对接约定
+
+- 所有请求走 `web/src/api/index.js` 的 `http` 实例（拦截器统一处理 token/401）
+- 新模块建 `web/src/api/<模块>.js`，不在组件里裸写 axios
+- SSE 用 `streamChat`，不要用 EventSource（它不支持 POST 与 Authorization 头）
+- 渲染 AI 回答必须走 `Chat.vue` 里同一个 `render()`（markdown-it，`html:false` 防 XSS）

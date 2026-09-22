@@ -1,0 +1,36 @@
+import axios from 'axios'
+
+export const http = axios.create({ baseURL: '/api/v1', timeout: 30000 })
+
+http.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token')
+  if (token) config.headers.Authorization = `Bearer ${token}`
+  return config
+})
+
+http.interceptors.response.use(
+  (resp) => resp,
+  (err) => {
+    if (err.response?.status === 401) {
+      localStorage.removeItem('token')
+      localStorage.removeItem('user')
+      if (location.pathname !== '/login') location.href = '/login'
+    }
+    return Promise.reject(err)
+  },
+)
+
+const detail = (e, fallback) => e?.response?.data?.detail || fallback
+
+export const api = {
+  login: (data) => http.post('/auth/login', data),
+  changePassword: (data) => http.post('/auth/change-password', data),
+  getMyTeam: () => http.get('/teams/my'),
+  getPersonas: () => http.get('/personas'),
+  listSessions: (includeArchived = true) =>
+    http.get('/sessions', { params: { include_archived: includeArchived } }),
+  getMessages: (sessionId) => http.get(`/sessions/${sessionId}/messages`),
+  patchSession: (sessionId, data) => http.patch(`/sessions/${sessionId}`, data),
+}
+
+export { detail }

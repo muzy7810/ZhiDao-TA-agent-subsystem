@@ -1,0 +1,36 @@
+"""全局配置：全部经环境变量注入，Key 不落库。"""
+import os
+
+
+def _split_origins(v: str) -> list[str]:
+    return [x.strip() for x in v.split(",") if x.strip()]
+
+
+class Settings:
+    APP_NAME: str = "智导·多智能体智能助教子系统"
+    API_V1_PREFIX: str = "/api/v1"
+
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-change-me-in-prod")
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "720"))
+
+    DATABASE_URL: str = os.getenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://zhidao:zhidao@localhost:5432/zhidao",
+    )
+
+    DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
+    DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+    DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+    LLM_TIMEOUT: float = float(os.getenv("LLM_TIMEOUT", "60"))
+    LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.7"))
+    LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "2048"))
+
+    HISTORY_WINDOW: int = int(os.getenv("HISTORY_WINDOW", "12"))
+
+    CORS_ORIGINS: list[str] = _split_origins(
+        os.getenv("CORS_ORIGINS", "http://localhost:5173,http://localhost:8080,http://localhost")
+    )
+
+
+settings = Settings()
