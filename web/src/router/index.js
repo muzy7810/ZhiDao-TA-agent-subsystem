@@ -22,6 +22,8 @@ const routes = [
     component: () => import('../views/Manage.vue'),
     meta: { roles: ['teacher', 'ta', 'admin'] },
   },
+  { path: '/team', component: () => import('../views/TeamView.vue'), meta: { roles: ['student'] } },
+  { path: '/plan', component: () => import('../views/PlanView.vue'), meta: { roles: ['student'] } },
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })
