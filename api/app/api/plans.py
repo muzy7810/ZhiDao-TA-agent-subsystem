@@ -1,0 +1,311 @@
+"""任务书版本、研究规划与看板任务接口。"""
+import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, get_student_team
+from app.database import get_db
+from app.models import PlanTask, ResearchPlan, TaskBook, TeamMember, User
+from app.schemas.plans import PlanGenerateIn, PlanTaskIn, PlanTaskPatch, TaskBookIn
+from app.services import plan_generator
+from app.services.llm_gateway import LLMError
+
+taskbooks_router = APIRouter(prefix="/taskbooks", tags=["taskbooks"])
+plan_router = APIRouter(prefix="/plan", tags=["plan"])
+
+
+def _member(db: Session, user: User) -> TeamMember:
+    row = (
+        db.query(TeamMember)
+        .filter(TeamMember.student_id == user.id)
+        .order_by(TeamMember.id.asc())
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "尚未归属任何课题组")
+    return row
+
+
+def _leader_only(db: Session, user: User) -> TeamMember:
+    member = _member(db, user)
+    if not member.is_leader:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "仅组长可执行该操作")
+    return member
+
+
+def _taskbook_out(tb: TaskBook) -> dict:
+    return {
+        "id": tb.id,
+        "title": tb.title,
+        "content": tb.content,
+        "version": tb.version,
+        "created_at": tb.created_at.isoformat(),
+    }
+
+
+def _task_out(t: PlanTask) -> dict:
+    return {
+        "id": t.id,
+        "milestone": t.milestone,
+        "title": t.title,
+        "description": t.description,
+        "role_tag": t.role_tag,
+        "status": t.status,
+        "due_date": t.due_date.isoformat() if t.due_date else None,
+        "sort_order": t.sort_order,
+    }
+
+
+def _plan_out(plan: ResearchPlan, tasks: list[PlanTask]) -> dict:
+    return {
+        "id": plan.id,
+        "version": plan.version,
+        "task_book_id": plan.task_book_id,
+        "generated_by": plan.generated_by,
+        "created_at": plan.created_at.isoformat(),
+        "tasks": [_task_out(t) for t in tasks],
+    }
+
+
+def _current_plan(db: Session, team_id: int) -> ResearchPlan | None:
+    return (
+        db.query(ResearchPlan)
+        .filter(ResearchPlan.team_id == team_id)
+        .order_by(ResearchPlan.version.desc())
+        .first()
+    )
+
+
+# ---------------------------------------------------------------- 任务书
+
+
+@taskbooks_router.post("")
+def create_task_book(
+    body: TaskBookIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """组长录入/重新录入任务书（新版本纯新增行，旧版本保留）。"""
+    team = get_student_team(db, user)
+    _leader_only(db, user)
+    last = db.query(func.max(TaskBook.version)).filter(TaskBook.team_id == team.id).scalar() or 0
+    tb = TaskBook(team_id=team.id, title=body.title, content=body.content, version=last + 1)
+    db.add(tb)
+    db.commit()
+    db.refresh(tb)
+    return _taskbook_out(tb)
+
+
+@taskbooks_router.get("")
+def list_task_books(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """本组任务书全部版本（组员可回看）。"""
+    team = get_student_team(db, user)
+    member = _member(db, user)
+    rows = (
+        db.query(TaskBook)
+        .filter(TaskBook.team_id == team.id)
+        .order_by(TaskBook.version.desc())
+        .all()
+    )
+    return {"is_leader": member.is_leader, "items": [_taskbook_out(tb) for tb in rows]}
+
+
+# ---------------------------------------------------------------- 研究规划
+
+
+@plan_router.get("")
+def get_plan(
+    version: int | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """当前规划（默认最新版，可 ?version= 回看）+ 版本列表。"""
+    team = get_student_team(db, user)
+    plans = (
+        db.query(ResearchPlan)
+        .filter(ResearchPlan.team_id == team.id)
+        .order_by(ResearchPlan.version.asc())
+        .all()
+    )
+    if not plans:
+        return {"current": None, "versions": []}
+    current = plans[-1]
+    if version is not None:
+        found = next((p for p in plans if p.version == version), None)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"规划版本 v{version} 不存在")
+        current = found
+    tasks = (
+        db.query(PlanTask)
+        .filter(PlanTask.plan_id == current.id)
+        .order_by(PlanTask.milestone.asc(), PlanTask.sort_order.asc(), PlanTask.id.asc())
+        .all()
+    )
+    return {
+        "current": _plan_out(current, tasks),
+        "versions": [
+            {"id": p.id, "version": p.version, "generated_by": p.generated_by, "created_at": p.created_at.isoformat()}
+            for p in plans
+        ],
+    }
+
+
+@plan_router.post("/generate")
+async def generate_plan(
+    body: PlanGenerateIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """组长基于任务书 AI 生成研究规划（新版本）。"""
+    team = get_student_team(db, user)
+    _leader_only(db, user)
+    tb = db.get(TaskBook, body.task_book_id)
+    if tb is None or tb.team_id != team.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "任务书不存在")
+
+    rows = (
+        db.query(TeamMember, User)
+        .join(User, User.id == TeamMember.student_id)
+        .filter(TeamMember.team_id == team.id)
+        .all()
+    )
+    members_desc = "\n".join(
+        f"- {u.real_name or u.username}（{'组长' if m.is_leader else '组员'}，技能：{'、'.join(m.skill_tags or []) or '未填写'}）"
+        for m, u in rows
+    )
+
+    try:
+        milestones = await plan_generator.generate_plan(tb.title, tb.content, members_desc)
+    except plan_generator.PlanParseError:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "AI 生成失败（输出无法解析），请重试或手动创建任务")
+    except LLMError as e:
+        if str(e) == "LLM_UNCONFIGURED":
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "未配置 DEEPSEEK_API_KEY，暂时无法 AI 生成；可手动创建任务"
+            )
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"AI 服务暂时不可用：{str(e)[:120]}")
+
+    last = db.query(func.max(ResearchPlan.version)).filter(ResearchPlan.team_id == team.id).scalar() or 0
+    plan = ResearchPlan(
+        team_id=team.id,
+        task_book_id=tb.id,
+        version=last + 1,
+        content={"milestones": milestones},
+        generated_by="ai",
+    )
+    db.add(plan)
+    db.flush()
+
+    day = datetime.date.today()
+    running_days = 0
+    for ms in milestones:
+        for order, tk in enumerate(ms["tasks"], start=1):
+            running_days += tk["suggest_days"]
+            db.add(
+                PlanTask(
+                    plan_id=plan.id,
+                    milestone=ms["name"],
+                    title=tk["title"],
+                    description=tk["description"],
+                    role_tag=tk["role_tag"],
+                    status="todo",
+                    due_date=day + datetime.timedelta(days=running_days),
+                    sort_order=order,
+                )
+            )
+    db.commit()
+    db.refresh(plan)
+    tasks = (
+        db.query(PlanTask)
+        .filter(PlanTask.plan_id == plan.id)
+        .order_by(PlanTask.milestone.asc(), PlanTask.sort_order.asc())
+        .all()
+    )
+    return _plan_out(plan, tasks)
+
+
+# ---------------------------------------------------------------- 看板任务
+
+
+def _team_task_or_404(db: Session, team_id: int, task_id: int) -> PlanTask:
+    task = db.get(PlanTask, task_id)
+    plan = db.get(ResearchPlan, task.plan_id) if task else None
+    if task is None or plan is None or plan.team_id != team_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "任务不存在")
+    return task
+
+
+@plan_router.post("/tasks")
+def create_task(
+    body: PlanTaskIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """手动创建任务（全组可用；无规划时自动建空规划承接）。"""
+    team = get_student_team(db, user)
+    plan = _current_plan(db, team.id)
+    if plan is None:
+        plan = ResearchPlan(
+            team_id=team.id,
+            task_book_id=None,
+            version=1,
+            content={"milestones": [{"name": body.milestone, "tasks": []}]},
+            generated_by="manual",
+        )
+        db.add(plan)
+        db.flush()
+    sort_order = (
+        db.query(func.max(PlanTask.sort_order))
+        .filter(PlanTask.plan_id == plan.id, PlanTask.milestone == body.milestone)
+        .scalar()
+        or 0
+    ) + 1
+    task = PlanTask(
+        plan_id=plan.id,
+        milestone=body.milestone,
+        title=body.title,
+        description=body.description,
+        role_tag=plan_generator.normalize_role_tag(body.role_tag),
+        status="todo",
+        due_date=body.due_date,
+        sort_order=sort_order,
+    )
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    return _task_out(task)
+
+
+@plan_router.patch("/tasks/{task_id}")
+def patch_task(
+    task_id: int,
+    body: PlanTaskPatch,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """更新任务字段/状态（全组可用）。"""
+    team = get_student_team(db, user)
+    task = _team_task_or_404(db, team.id, task_id)
+    for field in ("milestone", "title", "description", "role_tag", "status", "due_date"):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(task, field, value)
+    db.commit()
+    db.refresh(task)
+    return _task_out(task)
+
+
+@plan_router.delete("/tasks/{task_id}")
+def delete_task(
+    task_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """删除任务（全组可用）。"""
+    team = get_student_team(db, user)
+    task = _team_task_or_404(db, team.id, task_id)
+    db.delete(task)
+    db.commit()
+    return {"ok": True}

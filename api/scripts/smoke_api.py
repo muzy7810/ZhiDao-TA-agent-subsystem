@@ -4,6 +4,7 @@
 
 运行：cd api && python scripts/smoke_api.py
 """
+import json
 import os
 import sys
 import tempfile
@@ -198,6 +199,146 @@ check("学生调导入接口 403", client.post(
 check("管理员可读组列表", client.get("/api/v1/teams", headers=Hadm).status_code == 200)
 check("管理员导入 403（不代行业务）", client.post(
     "/api/v1/teams/import", headers=Hadm, files=files_again).status_code == 403)
+
+
+print("\n[5] 任务书与研究规划")
+from app.services import plan_generator as _pg  # noqa: E402
+
+H4 = _login("stu102", "Stu@1234")  # G01 组员
+
+r = client.post(
+    "/api/v1/taskbooks", headers=H4,
+    json={"title": "不该被创建", "content": "组员无权录入"},
+)
+check("组员录任务书 403", r.status_code == 403)
+
+TB_BODY = {"title": "智能校园问答助手任务书", "content": "# 目标\n构建校园问答系统，覆盖选型/开发/测试/部署全流程。"}
+r = client.post("/api/v1/taskbooks", headers=H, json=TB_BODY)
+check("组长录任务书 v1", r.status_code == 200 and r.json()["version"] == 1)
+r = client.post("/api/v1/taskbooks", headers=H, json=TB_BODY)
+tb2_id = r.json()["id"]
+check("重录产生 v2", r.status_code == 200 and r.json()["version"] == 2)
+
+r = client.get("/api/v1/taskbooks", headers=H4)
+tb_list = r.json()
+check("版本列表 2 条且组员可见可回看", tb_list["is_leader"] is False and len(tb_list["items"]) == 2
+      and tb_list["items"][0]["version"] == 2 and len(tb_list["items"][1]["content"]) > 0)
+
+# 503：未配置 Key 时 AI 生成给出友好提示
+r = client.post("/api/v1/plan/generate", headers=H, json={"task_book_id": tb2_id})
+check("无 Key 生成 503 含提示", r.status_code == 503 and "DEEPSEEK_API_KEY" in r.json()["detail"], r.text[:120])
+
+_FAKE_PLAN = {"milestones": [
+    {"name": "M1 需求与设计", "suggest_days": 7, "tasks": [
+        {"title": "需求梳理", "description": "输出需求清单", "role_tag": "产品", "suggest_days": 2},
+        {"title": "数据库设计", "description": "", "role_tag": "后端", "suggest_days": 2},
+        {"title": "原型设计", "description": "", "role_tag": "算法", "suggest_days": 3},
+    ]},
+    {"name": "M2 开发实现", "suggest_days": 14, "tasks": [
+        {"title": "后端接口开发", "description": "", "role_tag": "后端", "suggest_days": 7},
+        {"title": "前端页面开发", "description": "", "role_tag": "前端", "suggest_days": 7},
+    ]},
+]}
+
+# patch 底层 chat_once（保留真实 generate_plan 的解析与重试逻辑）
+_orig_chat_once = _pg.chat_once
+_FAKE_JSON = json.dumps(_FAKE_PLAN, ensure_ascii=False)
+
+
+async def _fake_chat_ok(messages, temperature=0.0, max_tokens=100):
+    return f"```json\n{_FAKE_JSON}\n```", {"prompt_tokens": 10, "completion_tokens": 10}
+
+
+_pg.chat_once = _fake_chat_ok
+r = client.post("/api/v1/plan/generate", headers=H, json={"task_book_id": tb2_id})
+check("AI 生成成功 plan v1", r.status_code == 200 and r.json()["version"] == 1, r.text[:150])
+check("生成 5 个任务且 role_tag 归一化", len(r.json()["tasks"]) == 5
+      and {t["role_tag"] for t in r.json()["tasks"]} == {"pm", "backend", "algorithm", "frontend"},
+      str([t["role_tag"] for t in r.json()["tasks"]]))
+
+r = client.post("/api/v1/plan/generate", headers=H, json={"task_book_id": tb2_id})
+check("重新生成 plan v2", r.status_code == 200 and r.json()["version"] == 2)
+r = client.get("/api/v1/plan", headers=H)
+check("版本列表 2 份", len(r.json()["versions"]) == 2)
+r = client.get("/api/v1/plan", params={"version": 1}, headers=H)
+check("回看 v1 旧版任务保留", r.status_code == 200 and r.json()["current"]["version"] == 1
+      and len(r.json()["current"]["tasks"]) == 5)
+
+_chat_calls = {"n": 0}
+
+
+async def _fake_chat_flaky(messages, temperature=0.0, max_tokens=100):
+    _chat_calls["n"] += 1
+    if _chat_calls["n"] == 1:
+        return "这不是 JSON 输出", None
+    return _FAKE_JSON, None
+
+
+_pg.chat_once = _fake_chat_flaky
+r = client.post("/api/v1/plan/generate", headers=H, json={"task_book_id": tb2_id})
+check("解析失败自动重试成功", r.status_code == 200 and _chat_calls["n"] == 2,
+      f"status={r.status_code} calls={_chat_calls['n']}")
+
+
+async def _fake_chat_always_bad(messages, temperature=0.0, max_tokens=100):
+    return "垃圾输出", None
+
+
+_pg.chat_once = _fake_chat_always_bad
+r = client.post("/api/v1/plan/generate", headers=H, json={"task_book_id": tb2_id})
+check("连续失败 502", r.status_code == 502)
+_pg.chat_once = _orig_chat_once
+
+r = client.post("/api/v1/plan/generate", headers=H2, json={"task_book_id": tb2_id})
+check("跨组用任务书生成 404", r.status_code == 404)
+r = client.post("/api/v1/plan/generate", headers=H4, json={"task_book_id": tb2_id})
+check("组员生成 403", r.status_code == 403)
+
+r = client.post(
+    "/api/v1/plan/tasks", headers=H4,
+    json={"milestone": "W4 联调与结题", "title": "补充接口测试", "description": "", "role_tag": "测试"},
+)
+check("组员手动建任务", r.status_code == 200 and r.json()["status"] == "todo"
+      and r.json()["role_tag"] == "test")
+task_id = r.json()["id"]
+
+r = client.patch(f"/api/v1/plan/tasks/{task_id}", headers=H, json={"status": "doing"})
+check("状态流转 doing", r.status_code == 200 and r.json()["status"] == "doing")
+r = client.patch(f"/api/v1/plan/tasks/{task_id}", headers=H4, json={"status": "done"})
+check("状态流转 done", r.status_code == 200 and r.json()["status"] == "done")
+r = client.patch(f"/api/v1/plan/tasks/{task_id}", headers=H, json={"status": "canceled"})
+check("非法状态 422", r.status_code == 422)
+
+r = client.patch(f"/api/v1/plan/tasks/{task_id}", headers=H2, json={"status": "done"})
+check("跨组改任务 404", r.status_code == 404)
+
+r = client.get("/api/v1/plan", headers=H)
+n_before = len(r.json()["current"]["tasks"])
+r = client.delete(f"/api/v1/plan/tasks/{task_id}", headers=H4)
+check("组员删任务", r.status_code == 200)
+r = client.get("/api/v1/plan", headers=H)
+check("删除后任务数 -1", len(r.json()["current"]["tasks"]) == n_before - 1)
+
+# 无组学生 404（999001 从未出现在任何导入数据中）
+_nogroup = _db.query(_User).filter(_User.username == "999001").first()
+if _nogroup is None:
+    _nogroup = _User(username="999001", password_hash="$pbkdf2$x", real_name="无组生", role="student")
+    _db.add(_nogroup)
+    _db.commit()
+from app.core.security import create_access_token as _cat  # noqa: E402
+
+H5 = {"Authorization": f"Bearer {_cat(_nogroup.id, 'student')}"}
+r = client.get("/api/v1/plan", headers=H5)
+check("无组学生访问规划 404", r.status_code == 404, f"got {r.status_code}: {r.text[:100]}")
+
+print("\n[6] 技能标签")
+r = client.patch("/api/v1/teams/my/skills", headers=H, json={"skill_tags": ["后端", "AI 应用"]})
+check("组长更新本人技能标签", r.status_code == 200 and r.json()["skill_tags"] == ["后端", "AI 应用"])
+r = client.get("/api/v1/teams/my", headers=H)
+me_tags = next(m["skill_tags"] for t in r.json()["teams"] for m in t["members"] if m["username"] == "stu101")
+check("teams/my 回显新标签", me_tags == ["后端", "AI 应用"])
+r = client.patch("/api/v1/teams/my/skills", headers=H, json={"skill_tags": [str(i) for i in range(11)]})
+check("超 10 项标签 422", r.status_code == 422)
 
 
 print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")
