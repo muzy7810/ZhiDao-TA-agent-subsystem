@@ -1,0 +1,300 @@
+<template>
+  <el-container class="plan-page">
+    <el-header class="page-header">
+      <div>
+        <span class="brand">智导 · 研究规划看板</span>
+        <el-select
+          v-if="versions.length > 1"
+          v-model="viewVersion"
+          size="small"
+          style="width: 150px; margin-left: 12px"
+          @change="loadPlan"
+        >
+          <el-option
+            v-for="v in versions"
+            :key="v.version"
+            :label="`v${v.version}（${v.generated_by === 'ai' ? 'AI 生成' : '手动'}）`"
+            :value="v.version"
+          />
+        </el-select>
+      </div>
+      <div>
+        <router-link to="/chat" class="back-link">← 返回会话</router-link>
+        <router-link to="/team" class="back-link">我的课题组 →</router-link>
+        <el-button
+          v-if="isLeader"
+          type="primary"
+          size="small"
+          :loading="generating"
+          :disabled="!latestTaskBookId"
+          @click="onGenerate"
+        >
+          {{ current ? 'AI 重新生成' : 'AI 生成规划' }}
+        </el-button>
+        <span class="who">{{ auth.user?.real_name }}</span>
+        <el-button link type="danger" @click="onLogout">退出</el-button>
+      </div>
+    </el-header>
+
+    <el-main v-loading="loading">
+      <el-alert
+        v-if="!current"
+        type="info"
+        :closable="false"
+        title="还没有研究规划：组长可在「我的课题组」录入任务书后点右上角「AI 生成规划」，或直接在下方手动创建任务"
+      />
+
+      <div v-if="current" class="board">
+        <div v-for="ms in board" :key="ms.name" class="board-col">
+          <div class="col-head">
+            <span class="col-name">{{ ms.name }}</span>
+            <span class="col-count">{{ ms.tasks.length }}</span>
+          </div>
+          <div class="col-body">
+            <div v-for="t in ms.tasks" :key="t.id" class="task-card">
+              <div class="t-title">{{ t.title }}</div>
+              <div class="t-desc" v-if="t.description">{{ t.description }}</div>
+              <div class="t-meta">
+                <el-tag v-if="t.role_tag" size="small" effect="plain" type="info">
+                  {{ roleLabel(t.role_tag) }}
+                </el-tag>
+                <span class="t-due" v-if="t.due_date">{{ t.due_date }} 截止</span>
+              </div>
+              <div class="t-actions">
+                <el-select
+                  :model-value="t.status"
+                  size="small"
+                  style="width: 96px"
+                  @change="(s) => changeStatus(t, s)"
+                >
+                  <el-option v-for="(label, key) in STATUS" :key="key" :label="label" :value="key" />
+                </el-select>
+                <el-button link size="small" @click="openEdit(t)">编辑</el-button>
+                <el-popconfirm title="确认删除该任务？" @confirm="removeTask(t)">
+                  <template #reference>
+                    <el-button link size="small" type="danger">删除</el-button>
+                  </template>
+                </el-popconfirm>
+              </div>
+            </div>
+            <el-button class="add-btn" size="small" @click="openAdd(ms.name)">＋ 任务</el-button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="current" class="done-summary">
+        进度：{{ doneCount }}/{{ current.tasks.length }} 已完成
+      </div>
+    </el-main>
+
+    <el-dialog v-model="dlgVisible" :title="editing ? '编辑任务' : '新建任务'" width="480px">
+      <el-form label-width="70px">
+        <el-form-item label="里程碑">
+          <el-input v-model="form.milestone" :disabled="!!editing" placeholder="如：W1 需求与设计" />
+        </el-form-item>
+        <el-form-item label="任务名">
+          <el-input v-model="form.title" />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="form.description" type="textarea" :rows="2" />
+        </el-form-item>
+        <el-form-item label="负责角色">
+          <el-select v-model="form.role_tag" clearable placeholder="建议角色" style="width: 100%">
+            <el-option v-for="(label, key) in ROLES" :key="key" :label="label" :value="key" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="截止日期">
+          <el-date-picker v-model="form.due_date" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dlgVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveTask">保存</el-button>
+      </template>
+    </el-dialog>
+  </el-container>
+</template>
+
+<script setup>
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { api, detail } from '../api'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+const router = useRouter()
+
+const STATUS = { todo: '待办', doing: '进行中', done: '已完成', blocked: '受阻' }
+const ROLES = {
+  frontend: '前端', backend: '后端', algorithm: '算法', test: '测试',
+  ui: 'UI 设计', pm: '产品', project_manager: '项目管理', deploy: '部署',
+}
+
+const loading = ref(false)
+const generating = ref(false)
+const saving = ref(false)
+const current = ref(null)
+const versions = ref([])
+const viewVersion = ref(null)
+const isLeader = ref(false)
+const latestTaskBookId = ref(null)
+const dlgVisible = ref(false)
+const editing = ref(null)
+const form = ref({ milestone: '', title: '', description: '', role_tag: null, due_date: null })
+
+const board = computed(() => {
+  if (!current.value) return []
+  const cols = []
+  const byName = {}
+  for (const t of current.value.tasks) {
+    if (!byName[t.milestone]) {
+      byName[t.milestone] = { name: t.milestone, tasks: [] }
+      cols.push(byName[t.milestone])
+    }
+    byName[t.milestone].tasks.push(t)
+  }
+  return cols
+})
+const doneCount = computed(() => (current.value ? current.value.tasks.filter((t) => t.status === 'done').length : 0))
+
+const roleLabel = (code) => ROLES[code] || code
+
+async function loadPlan(keepVersion = true) {
+  loading.value = true
+  try {
+    const { data } = await api.getPlan(keepVersion ? viewVersion.value : null)
+    current.value = data.current
+    versions.value = data.versions
+    if (!viewVersion.value && data.current) viewVersion.value = data.current.version
+  } catch (e) {
+    ElMessage.error(detail(e, '规划加载失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadMeta() {
+  try {
+    const [tbResp, teamResp] = await Promise.all([api.listTaskBooks(), api.getMyTeam()])
+    isLeader.value = tbResp.data.is_leader || teamResp.data.teams[0]?.is_leader || false
+    latestTaskBookId.value = tbResp.data.items[0]?.id || null
+  } catch { /* 非致命 */ }
+}
+
+async function onGenerate() {
+  const tip = current.value
+    ? `将基于最新任务书重新生成规划（新版本 v${(versions.value[versions.value.length - 1]?.version || 0) + 1}），现有任务保留在旧版本中。继续？`
+    : '将基于最新任务书生成研究规划，继续？'
+  try {
+    await ElMessageBox.confirm(tip, 'AI 生成研究规划', { type: 'info' })
+  } catch {
+    return
+  }
+  generating.value = true
+  try {
+    await api.generatePlan(latestTaskBookId.value)
+    ElMessage.success('规划已生成')
+    viewVersion.value = null
+    await loadPlan(false)
+  } catch (e) {
+    ElMessage.error(detail(e, '生成失败'))
+  } finally {
+    generating.value = false
+  }
+}
+
+async function changeStatus(t, status) {
+  try {
+    await api.patchTask(t.id, { status })
+    t.status = status
+  } catch (e) {
+    ElMessage.error(detail(e, '状态更新失败'))
+  }
+}
+
+function openAdd(milestone) {
+  editing.value = null
+  form.value = { milestone, title: '', description: '', role_tag: null, due_date: null }
+  dlgVisible.value = true
+}
+
+function openEdit(t) {
+  editing.value = t
+  form.value = {
+    milestone: t.milestone,
+    title: t.title,
+    description: t.description,
+    role_tag: t.role_tag,
+    due_date: t.due_date,
+  }
+  dlgVisible.value = true
+}
+
+async function saveTask() {
+  if (!form.value.milestone.trim() || !form.value.title.trim()) {
+    ElMessage.warning('里程碑和任务名必填')
+    return
+  }
+  saving.value = true
+  try {
+    if (editing.value) {
+      await api.patchTask(editing.value.id, { ...form.value })
+    } else {
+      await api.createTask({ ...form.value })
+    }
+    dlgVisible.value = false
+    await loadPlan()
+  } catch (e) {
+    ElMessage.error(detail(e, '保存失败'))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeTask(t) {
+  try {
+    await api.deleteTask(t.id)
+    await loadPlan()
+  } catch (e) {
+    ElMessage.error(detail(e, '删除失败'))
+  }
+}
+
+function onLogout() {
+  auth.logout()
+  router.push('/login')
+}
+
+onMounted(() => {
+  loadPlan(false)
+  loadMeta()
+})
+</script>
+
+<style scoped>
+.plan-page { min-height: 100vh; background: #f5f7fa; }
+.page-header {
+  background: #fff;
+  border-bottom: 1px solid #e4e7ed;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brand { font-weight: 700; }
+.back-link { font-size: 13px; margin-right: 12px; color: #409eff; text-decoration: none; }
+.who { font-size: 13px; color: #606266; margin: 0 10px; }
+.board { display: flex; gap: 14px; align-items: flex-start; overflow-x: auto; padding-bottom: 12px; }
+.board-col { background: #ebeef5; border-radius: 8px; width: 300px; flex-shrink: 0; }
+.col-head { display: flex; justify-content: space-between; padding: 10px 12px; font-weight: 600; }
+.col-count { color: #909399; font-weight: 400; }
+.col-body { padding: 0 8px 8px; max-height: 70vh; overflow-y: auto; }
+.task-card { background: #fff; border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
+.t-title { font-size: 14px; font-weight: 600; }
+.t-desc { font-size: 12px; color: #909399; margin-top: 4px; }
+.t-meta { margin-top: 6px; display: flex; gap: 8px; align-items: center; }
+.t-due { font-size: 12px; color: #909399; }
+.t-actions { margin-top: 8px; display: flex; gap: 6px; align-items: center; }
+.add-btn { width: 100%; border-style: dashed; }
+.done-summary { margin-top: 8px; font-size: 13px; color: #606266; }
+</style>
