@@ -30,6 +30,22 @@ from git import Repo  # noqa: E402
 STAGE_OPTIONS = ["规划", "设计", "开发", "联调", "部署"]
 SIGNIFICANT_FILES = ["docker-compose.yml", "Dockerfile", "requirements.txt", "package.json", "README.md"]
 
+_ALLOWED_SCHEMES = ("https://", "http://", "file://")
+
+
+def validate_repo_url(url: str) -> str:
+    """仓库地址白名单：仅允许 https/http/file 协议。
+
+    GitPython 会把 URL 透传给 git，ext::ssh:: 等协议可携带任意命令，必须在绑定与
+    分析前拦截。本地测试场景使用 file:// （Path.as_uri() 生成）。
+    """
+    u = (url or "").strip()
+    if not u.lower().startswith(_ALLOWED_SCHEMES):
+        raise ValueError("仅支持 https:// 的公开 Git 仓库地址（本地测试可用 file://）")
+    if u.lower().startswith(("https://", "http://")) and " " in u:
+        raise ValueError("仓库地址不能包含空格")
+    return u
+
 
 def _git_exe() -> str:
     return os.environ.get("GIT_PYTHON_GIT_EXECUTABLE") or "git"
@@ -57,7 +73,8 @@ def _run_git(repo_path: str, *args: str) -> str:
 
 
 def extract_features(repo_url: str) -> dict:
-    """clone 仓库并提取近 7 天特征。失败抛 RuntimeError。"""
+    """clone 仓库并提取近 7 天特征。失败抛 RuntimeError；URL 非法抛 ValueError。"""
+    repo_url = validate_repo_url(repo_url)
     ensure_git_executable()
     workdir = tempfile.mkdtemp(prefix="zd_repo_")
     repo_path = os.path.join(workdir, "repo")
