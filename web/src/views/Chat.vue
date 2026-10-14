@@ -6,6 +6,11 @@
         <div class="brand">智导</div>
         <div class="team-name" v-if="team">{{ team.team_no }} · {{ team.name }}</div>
       </div>
+      <div class="nav-links">
+        <router-link to="/chat" class="nav-link">💬 智能会话</router-link>
+        <router-link to="/team" class="nav-link">👥 我的课题组</router-link>
+        <router-link to="/plan" class="nav-link">📋 研究规划</router-link>
+      </div>
       <el-button type="primary" class="new-btn" @click="newChat">＋ 新会话</el-button>
       <div class="session-list">
         <div
@@ -289,6 +294,16 @@ onMounted(loadData)
 .side-header { margin-bottom: 12px; }
 .brand { font-size: 20px; font-weight: 700; }
 .team-name { font-size: 12px; color: #909399; margin-top: 2px; }
+.nav-links { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.nav-link {
+  font-size: 13px;
+  color: #606266;
+  text-decoration: none;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.nav-link:hover { background: #ecf5ff; }
+.nav-link.router-link-active { background: #d9ecff; color: #409eff; font-weight: 600; }
 .new-btn { width: 100%; margin-bottom: 12px; }
 .session-list { flex: 1; overflow-y: auto; }
 .session-item {

@@ -35,6 +35,14 @@ export const api = {
   downloadTeamTemplate: () => http.get('/teams/import-template', { responseType: 'blob' }),
   importTeams: (formData) =>
     http.post('/teams/import', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  createTaskBook: (data) => http.post('/taskbooks', data),
+  listTaskBooks: () => http.get('/taskbooks'),
+  getPlan: (version) => http.get('/plan', { params: version ? { version } : {} }),
+  generatePlan: (taskBookId) => http.post('/plan/generate', { task_book_id: taskBookId }),
+  createTask: (data) => http.post('/plan/tasks', data),
+  patchTask: (id, data) => http.patch(`/plan/tasks/${id}`, data),
+  deleteTask: (id) => http.delete(`/plan/tasks/${id}`),
+  updateMySkills: (tags) => http.patch('/teams/my/skills', { skill_tags: tags }),
 }
 
 export { detail }
