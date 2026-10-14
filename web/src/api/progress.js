@@ -1,0 +1,10 @@
+import { http } from './index'
+
+/** 代码感知（进度感知）接口封装。契约见 docs/05 任务书。 */
+export const bindRepo = (teamId, repoUrl) =>
+  http.post(`/progress/${teamId}/repo`, { repo_url: repoUrl })
+
+export const refreshProgress = (teamId) => http.post(`/progress/${teamId}/refresh`)
+
+export const getProgress = (teamId, limit = 30) =>
+  http.get(`/progress/${teamId}`, { params: { limit } })

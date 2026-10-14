@@ -84,13 +84,15 @@ data: {"message": "人话错误描述"}
 | GET | /api/v1/sessions/{id}/messages | 学生 | 会话历史（组内共享） |
 | GET | /health | 公开 | 健康检查 |
 
-**规划中**（V0.2，代码感知模块见 docs/05 任务书）：
+**已实现**（V0.2，代码感知模块，契约见 docs/05 任务书）：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | /api/v1/progress/{team_id}/repo | 绑定 Git 仓库（组内共享） |
-| POST | /api/v1/progress/{team_id}/refresh | 手动刷新，生成快照 |
+| POST | /api/v1/progress/{team_id}/refresh | 手动刷新，生成快照（规则+LLM 融合，无 Key 降级） |
 | GET | /api/v1/progress/{team_id}?limit=30 | 当前 + 历史快照列表 |
+
+另有任务书与规划接口（V0.2 第二批）：POST/GET /api/v1/taskbooks、GET /api/v1/plan、POST /api/v1/plan/generate、POST/PATCH/DELETE /api/v1/plan/tasks[/{id}]、PATCH /api/v1/teams/my/skills。
 
 ## 六、前端对接约定
 

@@ -10,6 +10,7 @@
         <router-link to="/chat" class="nav-link">💬 智能会话</router-link>
         <router-link to="/team" class="nav-link">👥 我的课题组</router-link>
         <router-link to="/plan" class="nav-link">📋 研究规划</router-link>
+        <router-link to="/progress" class="nav-link">📈 本组进度</router-link>
       </div>
       <el-button type="primary" class="new-btn" @click="newChat">＋ 新会话</el-button>
       <div class="session-list">
