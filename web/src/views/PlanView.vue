@@ -41,8 +41,11 @@
         v-if="!current"
         type="info"
         :closable="false"
-        title="还没有研究规划：组长可在「我的课题组」录入任务书后点右上角「AI 生成规划」，或直接在下方手动创建任务"
+        title="还没有研究规划：组长可在「我的课题组」录入任务书后点右上角「AI 生成规划」，或直接手动创建任务"
       />
+      <div v-if="!current" class="empty-actions">
+        <el-button type="primary" @click="openAdd('')">手动创建第一个任务</el-button>
+      </div>
 
       <div v-if="current" class="board">
         <div v-for="ms in board" :key="ms.name" class="board-col">
@@ -215,7 +218,7 @@ async function changeStatus(t, status) {
 
 function openAdd(milestone) {
   editing.value = null
-  form.value = { milestone, title: '', description: '', role_tag: null, due_date: null }
+  form.value = { milestone: milestone || '', title: '', description: '', role_tag: null, due_date: null }
   dlgVisible.value = true
 }
 
@@ -297,4 +300,5 @@ onMounted(() => {
 .t-actions { margin-top: 8px; display: flex; gap: 6px; align-items: center; }
 .add-btn { width: 100%; border-style: dashed; }
 .done-summary { margin-top: 8px; font-size: 13px; color: #606266; }
+.empty-actions { margin-top: 14px; }
 </style>
