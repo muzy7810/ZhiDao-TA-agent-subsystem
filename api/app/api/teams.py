@@ -16,6 +16,7 @@ from app.api.deps import get_current_user, require_roles
 from app.core.security import hash_password
 from app.database import get_db
 from app.models import OperationLog, Team, TeamMember, User
+from app.schemas.plans import SkillTagsIn
 from app.services.team_import import REQUIRED_COLUMNS, parse_workbook
 
 router = APIRouter(prefix="/teams", tags=["teams"])
@@ -188,6 +189,28 @@ def my_team(user: User = Depends(get_current_user), db: Session = Depends(get_db
         return {"role": user.role, "teams": [_team_payload(db, t) for t in teams]}
 
     return {"role": "admin", "teams": []}
+
+
+@router.patch("/my/skills")
+def update_my_skills(
+    body: SkillTagsIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """学生更新本人技能标签。"""
+    if user.role != "student":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "技能标签面向学生账号")
+    row = (
+        db.query(TeamMember)
+        .filter(TeamMember.student_id == user.id)
+        .order_by(TeamMember.id.asc())
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "尚未归属任何课题组")
+    row.skill_tags = body.skill_tags
+    db.commit()
+    return {"skill_tags": body.skill_tags}
 
 
 def _team_payload(db: Session, team: Team, is_leader: bool = False) -> dict:
