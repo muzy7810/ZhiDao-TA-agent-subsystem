@@ -31,6 +31,10 @@ export const api = {
     http.get('/sessions', { params: { include_archived: includeArchived } }),
   getMessages: (sessionId) => http.get(`/sessions/${sessionId}/messages`),
   patchSession: (sessionId, data) => http.patch(`/sessions/${sessionId}`, data),
+  listTeams: () => http.get('/teams'),
+  downloadTeamTemplate: () => http.get('/teams/import-template', { responseType: 'blob' }),
+  importTeams: (formData) =>
+    http.post('/teams/import', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
 }
 
 export { detail }

@@ -54,6 +54,7 @@ import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { ref } from 'vue'
 import { detail } from '../api'
+import { homeFor } from '../router'
 import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
@@ -75,7 +76,7 @@ async function onLogin() {
   try {
     await auth.login(username.value.trim(), password.value)
     ElMessage.success(`欢迎，${auth.user.real_name || auth.user.username}`)
-    if (!auth.mustChangePassword) router.push('/chat')
+    if (!auth.mustChangePassword) router.push(homeFor(auth.user.role))
   } catch (e) {
     ElMessage.error(detail(e, '登录失败，请检查用户名或密码'))
   } finally {
@@ -96,7 +97,7 @@ async function onChangePassword() {
   try {
     await auth.changePassword(oldPwd.value, newPwd.value)
     ElMessage.success('密码修改成功')
-    router.push('/chat')
+    router.push(homeFor(auth.user.role))
   } catch (e) {
     ElMessage.error(detail(e, '修改失败'))
   } finally {
