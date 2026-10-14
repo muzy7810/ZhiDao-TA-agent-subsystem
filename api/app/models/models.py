@@ -56,6 +56,7 @@ class Team(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     ta_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("user.id"), nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    repo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)  # 组内共享 Git 仓库地址
 
 
 class TeamMember(TimestampMixin, Base):
