@@ -1,4 +1,5 @@
 """进度感知接口：仓库绑定（组内共享）、手动刷新、快照查询。"""
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -66,7 +67,10 @@ def bind_repo(
 ):
     """绑定/更新本组 Git 仓库地址（组内共享，一次绑定全组生效）。"""
     team = _member_team(db, user, team_id)
-    team.repo_url = body.repo_url.strip()
+    try:
+        team.repo_url = analyzer.validate_repo_url(body.repo_url)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
     db.commit()
     return {"ok": True, "repo_url": team.repo_url}
 
@@ -83,7 +87,10 @@ async def refresh_progress(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "本组尚未绑定 Git 仓库，请先绑定")
 
     try:
-        features = analyzer.extract_features(team.repo_url)
+        # clone 可达数十秒，放线程池执行，避免阻塞事件循环冻结整个 API
+        features = await anyio.to_thread.run_sync(analyzer.extract_features, team.repo_url)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
     except Exception as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"仓库分析失败：{str(e)[:200]}")
 
