@@ -8,7 +8,8 @@ const currentUser = () => {
   }
 }
 
-export const homeFor = (role) => (role === 'student' ? '/chat' : '/manage')
+export const homeFor = (role) =>
+  role === 'student' ? '/chat' : role ? '/admin/dashboard' : '/login'
 
 const routes = [
   {
@@ -16,15 +17,21 @@ const routes = [
     redirect: () => homeFor(currentUser()?.role),
   },
   { path: '/login', component: () => import('../views/Login.vue'), meta: { public: true } },
-  { path: '/chat', component: () => import('../views/Chat.vue'), meta: { roles: ['student'] } },
   {
-    path: '/manage',
-    component: () => import('../views/Manage.vue'),
+    path: '/admin',
+    component: () => import('../layouts/AdminLayout.vue'),
     meta: { roles: ['teacher', 'ta', 'admin'] },
+    redirect: '/admin/dashboard',
+    children: [
+      { path: 'dashboard', component: () => import('../views/Dashboard.vue') },
+      { path: 'faq-admin', component: () => import('../views/FaqAdmin.vue') },
+      { path: 'manage', component: () => import('../views/Manage.vue') },
+    ],
   },
+  { path: '/chat', component: () => import('../views/Chat.vue'), meta: { roles: ['student'] } },
   { path: '/team', component: () => import('../views/TeamView.vue'), meta: { roles: ['student'] } },
   { path: '/plan', component: () => import('../views/PlanView.vue'), meta: { roles: ['student'] } },
-  { path: '/progress', component: () => import('../views/Progress.vue'), meta: { roles: ['student'] } },
+  { path: '/faq', component: () => import('../views/FaqView.vue'), meta: { roles: ['student'] } },
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })

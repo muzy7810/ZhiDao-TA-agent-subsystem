@@ -11,6 +11,7 @@
         <router-link to="/team" class="nav-link">👥 我的课题组</router-link>
         <router-link to="/plan" class="nav-link">📋 研究规划</router-link>
         <router-link to="/progress" class="nav-link">📈 本组进度</router-link>
+        <router-link to="/faq" class="nav-link">❓ 常见问题</router-link>
       </div>
       <el-button type="primary" class="new-btn" @click="newChat">＋ 新会话</el-button>
       <div class="session-list">
@@ -136,14 +137,14 @@ const msgBox = ref(null)
 
 const ROLE_EMOJI = {
   dispatcher: '🧭', pm: '📋', project_manager: '🗓️', frontend: '🖥️',
-  backend: '⚙️', algorithm: '🧠', test: '🧪', ui: '🎨', deploy: '🚀',
+  backend: '⚙️', algorithm: '🧠', test: '🧪', ui: '🎨', deploy: '🚀', faq: '❓',
 }
 const ROLE_COLOR = {
   dispatcher: '#6b7280', pm: '#8b5cf6', project_manager: '#0ea5e9', frontend: '#10b981',
-  backend: '#3b82f6', algorithm: '#f59e0b', test: '#ef4444', ui: '#ec4899', deploy: '#14b8a6',
+  backend: '#3b82f6', algorithm: '#f59e0b', test: '#ef4444', ui: '#ec4899', deploy: '#14b8a6', faq: '#909399',
 }
 const ROUTE_DESC = {
-  forced: '定向咨询', l1: '规则路由', l3: 'AI 路由', keep: '上下文延续', fallback: '默认角色',
+  forced: '定向咨询', l1: '规则路由', l3: 'AI 路由', keep: '上下文延续', fallback: '默认角色', faq: '常见问题库命中',
 }
 
 const md = new MarkdownIt({
