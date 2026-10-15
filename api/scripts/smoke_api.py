@@ -341,6 +341,143 @@ r = client.patch("/api/v1/teams/my/skills", headers=H, json={"skill_tags": [str(
 check("超 10 项标签 422", r.status_code == 422)
 
 
+print("\n[7] FAQ 共性沉淀闭环")
+import app.services.llm_gateway as _lg  # noqa: E402
+
+HTA = _login("ta001", "Ta@123456")  # 助教
+HTCH = _login("teacher001", "Teacher@123")  # 教师
+
+_orig_chat_once = _lg.chat_once
+_llm_calls = {"n": 0}
+
+
+async def _counting_chat(messages, temperature=0.0, max_tokens=100):
+    _llm_calls["n"] += 1
+    return "", None
+
+
+_lg.chat_once = _counting_chat
+import app.services.agent_runtime as _rt  # noqa: E402
+
+_rt.chat_once = _counting_chat
+_orig_stream = _rt.stream_chat
+_stream_calls = {"n": 0}
+
+
+async def _counting_stream(messages, usage_box=None, temperature=None, max_tokens=None):
+    _stream_calls["n"] += 1
+    yield ""
+    return
+
+
+_rt.stream_chat = _counting_stream
+
+r = client.post(
+    "/api/v1/faq", headers=HTA,
+    json={"question": "docker compose 怎么部署项目", "answer": "在项目根目录执行 `docker compose up -d --build`，然后访问映射端口。", "tags": ["部署"]},
+)
+check("助教手建 FAQ", r.status_code == 200 and r.json()["status"] == "confirmed")
+
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "请问项目的 docker compose 应该怎么部署？", "role_code": None},
+)
+body = r.text
+check("FAQ 命中：source=faq 且返回标准答案", '"source": "faq"' in body.replace(" ", " ") or '"source":"faq"' in body.replace(" ", ""))
+check("FAQ 答案含标准内容", "docker compose up -d --build" in body)
+check("命中不调用 LLM", _llm_calls["n"] == 0 and _stream_calls["n"] == 0, f"chat={_llm_calls['n']} stream={_stream_calls['n']}")
+
+r = client.get("/api/v1/sessions", headers=H)
+sid7 = r.json()[0]["id"]
+r = client.get(f"/api/v1/sessions/{sid7}/messages", headers=H)
+faq_msg = next((m for m in r.json() if m["route_source"] == "faq"), None)
+check("FAQ 消息落库 role_name=常见问题", faq_msg is not None and faq_msg["role_name"] == "常见问题")
+
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "Git 仓库绑定了之后怎么看小组的进度百分比", "role_code": None},
+)
+check("未命中正常路由", r.status_code == 200)
+r = client.post(
+    "/api/v1/agent/chat", headers=H2,
+    json={"session_id": None, "message": "怎么看小组的进度百分比", "role_code": None},
+)
+check("组员同类问题沉淀 frequency 累计", r.status_code == 200)
+r = client.get("/api/v1/faq/candidates", headers=HTA)
+cands = r.json()
+_progress_cand = next((c for c in cands if "进度百分比" in c["question"]), None)
+check("候选队列含沉淀问题", _progress_cand is not None, str([c["question"][:15] for c in cands]))
+
+r = client.post("/api/v1/agent/chat", headers=H, json={"session_id": None, "message": "谢谢", "role_code": None})
+r = client.get("/api/v1/faq/candidates", headers=HTA)
+check("噪音短句不沉淀", len(r.json()) == len(cands))
+
+r = client.get("/api/v1/faq/candidates", headers=H)
+check("学生查候选队列 403", r.status_code == 403)
+
+cid = _progress_cand["id"] if _progress_cand else None
+r = client.post(
+    f"/api/v1/faq/{cid}/confirm", headers=HTA,
+    json={"question": "如何查看小组进度", "answer": "在「研究规划」页旁的「进度」页绑定 Git 仓库并点刷新，即可查看阶段、进度百分比与近 7 天活跃度。", "tags": ["进度"]},
+)
+check("助教审核候选入库", r.status_code == 200 and r.json()["status"] == "confirmed")
+
+_lg.chat_once = _orig_chat_once
+_rt.chat_once = _orig_chat_once
+_rt.stream_chat = _orig_stream
+
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "请问如何查看小组进度", "role_code": None},
+)
+check("入库后同类问题命中", r.status_code == 200 and "faq" in r.text and "活跃度" in r.text)
+
+r = client.patch(f"/api/v1/faq/{cid}", headers=HTA, json={"status": "disabled"})
+check("停用 FAQ", r.status_code == 200 and r.json()["status"] == "disabled")
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "请问如何查看小组进度", "role_code": None},
+)
+check("停用后不再命中（走正常路由）", '"source": "faq"' not in r.text.replace(" ", " ") and '"source":"faq"' not in r.text.replace(" ", ""))
+client.patch(f"/api/v1/faq/{cid}", headers=HTA, json={"status": "confirmed"})
+
+r = client.get("/api/v1/faq", params={"keyword": "部署"}, headers=H)
+check("关键词检索", r.status_code == 200 and any("docker compose" in f["question"] for f in r.json()))
+r = client.get("/api/v1/faq", params={"tag": "部署"}, headers=H)
+check("标签检索", r.status_code == 200 and len(r.json()) >= 1)
+
+r = client.get("/api/v1/faq/stats", headers=HTA)
+check("助教查 stats 403", r.status_code == 403)
+r = client.get("/api/v1/faq/stats", headers=HTCH)
+check("教师查 stats 排行正确", r.status_code == 200 and r.json()["top"][0]["frequency"] >= 1
+      and any(t["tag"] == "部署" for t in r.json()["tags"]), r.text[:150])
+
+print("\n[8] 教师/助教看板")
+r = client.get("/api/v1/dashboard/teams", headers=H)
+check("学生查看板 403", r.status_code == 403)
+r = client.get("/api/v1/dashboard/teams", headers=HTCH)
+dash = r.json()
+check("教师看板含全部组", r.status_code == 200 and len(dash) >= 2, str([d["team_no"] for d in dash]))
+check("无快照组 health=none", any(d["health"] == "none" for d in dash))
+r = client.get("/api/v1/dashboard/teams", headers=HTA)
+check("助教看板返回所带组（结构完整）", r.status_code == 200 and len(r.json()) >= 1
+      and all("health" in d and "progress_pct" in d for d in r.json()))
+
+from app.models import ProgressSnapshot  # noqa: E402
+
+_db8 = sessionmaker(bind=engine)()
+_snap = ProgressSnapshot(team_id=dash[0]["id"], stage="开发", progress_pct=75, trigger="manual")
+_db8.add(_snap)
+_db8.commit()
+_snap2 = ProgressSnapshot(team_id=dash[1]["id"], stage="规划", progress_pct=10, trigger="manual")
+_db8.add(_snap2)
+_db8.commit()
+_db8.close()
+r = client.get("/api/v1/dashboard/teams", headers=HTCH)
+healths = {d["team_no"]: d["health"] for d in r.json()}
+check("红黄绿判定 75→green 10→red", healths.get("G01") == "green" and healths.get("G02") == "red", str(healths))
+
+
 print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")
 if FAIL:
     print("失败项：", FAIL)

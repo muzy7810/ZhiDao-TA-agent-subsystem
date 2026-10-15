@@ -66,7 +66,7 @@ data: {"message": "人话错误描述"}
 ```
 
 - 事件顺序：`meta` → N×`delta` → `done` 或 `error`
-- `route.source` 枚举：`forced`（定向）/ `l1`（关键词路由）/ `l3`（LLM 路由）/ `keep`（多轮延续）/ `fallback`（兜底）
+- `route.source` 枚举：`forced`（定向）/ `l1`（关键词路由）/ `l3`（LLM 路由）/ `keep`（多轮延续）/ `fallback`（兜底）/ `faq`（FAQ 标准答案直出，role_code='faq'，不调用 LLM）
 - 前端解析器已实现：`web/src/api/chat.js` 的 `streamChat(body, handlers)`
 - **新增流式接口必须复用** `app/services/agent_runtime.py` 的 `sse_event()`，不要手拼字符串
 
@@ -78,6 +78,13 @@ data: {"message": "人话错误描述"}
 | POST | /api/v1/auth/change-password | 登录 | 改密（首登强制） |
 | GET | /api/v1/teams/my | 登录 | 学生→本组；助教→所带组；教师→全部 |
 | GET | /api/v1/personas | 登录 | 9 张人设卡公开信息（不含 prompt 正文） |
+| GET | /api/v1/faq?keyword=&tag= | 登录 | FAQ 检索（confirmed，频次降序） |
+| GET | /api/v1/faq/stats | teacher/admin | FAQ 热点：排行 + 标签分布 |
+| GET | /api/v1/faq/candidates | ta/teacher | 候选审核队列 |
+| POST | /api/v1/faq | ta/teacher | 手动创建 confirmed FAQ |
+| POST | /api/v1/faq/{id}/confirm | ta/teacher | 候选编辑后入库 |
+| PATCH | /api/v1/faq/{id} | ta/teacher | 编辑 / 停用 / 启用 |
+| GET | /api/v1/dashboard/teams | teacher/admin 全量、ta 所带 | 组进度红黄绿汇总 |
 | POST | /api/v1/agent/chat | 学生 | 对话（自动路由/定向 role_code），SSE |
 | GET | /api/v1/sessions | 学生 | 本组会话列表 ?include_archived= |
 | PATCH | /api/v1/sessions/{id} | 学生 | 归档/恢复 {status} |
