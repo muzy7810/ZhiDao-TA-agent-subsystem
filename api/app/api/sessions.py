@@ -79,6 +79,7 @@ def get_messages(
         .all()
     )
     role_names = {p.role_code: p.role_name for p in db.query(AgentPersona).all()}
+    role_names.setdefault("faq", "常见问题")
     return [
         MessageOut(
             id=m.id,

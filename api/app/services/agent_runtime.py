@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import AgentPersona, ChatMessage, ChatSession, Team, TeamMember, User
 from app.services import router as router_svc
+from app.services.faq_matcher import match_confirmed, record_candidate
 from app.services.llm_gateway import LLMError, stream_chat
 
 FALLBACK_REPLY = (
@@ -87,6 +88,36 @@ async def run_chat(
     db.add(ChatMessage(session_id=session.id, sender="user", content=body_message))
     db.commit()
 
+    # 2.5 FAQ 命中：直接返回标准答案（不路由、不调用 LLM，省 token 且答案一致）
+    faq = match_confirmed(db, body_message)
+    if faq is not None:
+        if session.title == "新会话":
+            session.title = body_message[:30]
+            db.commit()
+        yield sse_event(
+            "meta",
+            {
+                "session_id": session.id,
+                "route": {"role_code": "faq", "role_name": "常见问题", "source": "faq", "faq_id": faq.id},
+            },
+        )
+        yield sse_event("delta", {"content": faq.answer})
+        db.add(
+            ChatMessage(
+                session_id=session.id,
+                sender="agent",
+                agent_role="faq",
+                route_source="faq",
+                content=faq.answer,
+            )
+        )
+        db.commit()
+        yield sse_event(
+            "done",
+            {"session_id": session.id, "role_code": "faq", "role_name": "常见问题", "tokens_in": None, "tokens_out": None},
+        )
+        return
+
     # 3. 路由
     try:
         role_code, route_source = await router_svc.route_question(
@@ -157,3 +188,6 @@ async def run_chat(
             "tokens_out": usage_box.get("completion_tokens"),
         },
     )
+
+    # 6. 未命中 FAQ 的问题沉淀为候选（含 LLM 失败轮次；candidate 有人工审核兜底）
+    record_candidate(db, body_message)
