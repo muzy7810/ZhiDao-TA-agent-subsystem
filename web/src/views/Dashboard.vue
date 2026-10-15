@@ -1,0 +1,121 @@
+<template>
+  <div v-loading="loading">
+    <h3 class="page-title">{{ isTa ? '所带组跟进' : '全局进度看板' }}</h3>
+    <el-alert
+      v-if="!teams.length && !loading"
+      type="info"
+      :closable="false"
+      title="暂无课题组：可在「组管理」页通过 Excel 批量导入"
+    />
+    <el-row :gutter="14">
+      <el-col v-for="t in teams" :key="t.id" :xs="24" :sm="12" :md="8" :lg="6" style="margin-bottom: 14px">
+        <el-card shadow="hover" class="team-card">
+          <div class="tc-head">
+            <el-tag :type="healthType(t.health)" effect="dark" size="small">{{ healthLabel(t.health) }}</el-tag>
+            <span class="tc-no">{{ t.team_no }}</span>
+          </div>
+          <div class="tc-name">{{ t.name }}</div>
+          <el-progress
+            :percentage="t.progress_pct ?? 0"
+            :stroke-width="10"
+            :color="healthColor(t.health)"
+            style="margin-top: 8px"
+          />
+          <div class="tc-meta">
+            <div>阶段：<b>{{ t.stage || '未采集' }}</b></div>
+            <div>成员：{{ t.member_count }} 人</div>
+            <div>助教：{{ t.ta_name || '未指定' }}</div>
+            <div v-if="t.snapshot_at">快照：{{ fmtTime(t.snapshot_at) }}</div>
+            <div v-else class="muted">未绑定仓库或未刷新</div>
+          </div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <el-card shadow="never" style="margin-top: 6px">
+      <template #header>FAQ 热点（共性问题 TOP10）</template>
+      <el-row :gutter="20">
+        <el-col :span="14">
+          <el-table :data="stats.top" size="small" v-loading="statsLoading">
+            <el-table-column type="index" label="#" width="44" />
+            <el-table-column prop="question" label="标准问法" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="frequency" label="频次" width="70" />
+            <el-table-column label="标签" min-width="120">
+              <template #default="{ row }">
+                <el-tag v-for="tg in row.tags" :key="tg" size="small" effect="plain" style="margin-right: 4px">{{ tg }}</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-col>
+        <el-col :span="10">
+          <div class="tag-cloud">
+            <el-tag
+              v-for="t in stats.tags"
+              :key="t.tag"
+              :size="t.count >= 3 ? 'large' : 'default'"
+              effect="plain"
+              class="cloud-tag"
+            >
+              {{ t.tag }} × {{ t.count }}
+            </el-tag>
+            <span v-if="!stats.tags.length" class="muted">暂无标签</span>
+          </div>
+        </el-col>
+      </el-row>
+    </el-card>
+  </div>
+</template>
+
+<script setup>
+import { ElMessage } from 'element-plus'
+import { computed, onMounted, ref } from 'vue'
+import { dashboardTeams, faqStats } from '../api/faq'
+import { detail } from '../api'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+const loading = ref(false)
+const statsLoading = ref(false)
+const teams = ref([])
+const stats = ref({ top: [], tags: [] })
+
+const isTa = computed(() => auth.user?.role === 'ta')
+
+const healthType = (h) => ({ green: 'success', yellow: 'warning', red: 'danger', none: 'info' })[h] || 'info'
+const healthLabel = (h) => ({ green: '良好', yellow: '关注', red: '滞后', none: '未采集' })[h] || h
+const healthColor = (h) => ({ green: '#67c23a', yellow: '#e6a23c', red: '#f56c6c', none: '#c0c4cc' })[h] || '#c0c4cc'
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
+
+onMounted(async () => {
+  loading.value = true
+  try {
+    const { data } = await dashboardTeams()
+    teams.value = data
+  } catch (e) {
+    ElMessage.error(detail(e, '看板加载失败'))
+  } finally {
+    loading.value = false
+  }
+  statsLoading.value = true
+  try {
+    const { data } = await faqStats()
+    stats.value = data
+  } catch (e) {
+    if (e?.response?.status !== 403) ElMessage.error(detail(e, 'FAQ 统计加载失败'))
+  } finally {
+    statsLoading.value = false
+  }
+})
+</script>
+
+<style scoped>
+.page-title { margin: 4px 0 14px; }
+.team-card { height: 100%; }
+.tc-head { display: flex; justify-content: space-between; align-items: center; }
+.tc-no { font-weight: 700; }
+.tc-name { font-size: 14px; margin-top: 6px; min-height: 20px; color: #303133; }
+.tc-meta { font-size: 12px; color: #909399; margin-top: 8px; line-height: 1.9; }
+.muted { color: #c0c4cc; }
+.tag-cloud { display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
+.cloud-tag { cursor: default; }
+</style>

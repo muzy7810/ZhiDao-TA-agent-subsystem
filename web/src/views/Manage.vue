@@ -1,19 +1,7 @@
 <template>
-  <el-container class="manage-page">
-    <el-header class="page-header">
-      <div>
-        <span class="brand">智导 · 课题组管理</span>
-        <span class="role-tag">{{ auth.roleLabel }}</span>
-      </div>
-      <div>
-        <span class="who">{{ auth.user?.real_name }}（{{ auth.user?.username }}）</span>
-        <el-button link type="danger" @click="onLogout">退出</el-button>
-      </div>
-    </el-header>
-
-    <el-main>
+  <div>
       <!-- 导入区（仅教师/助教） -->
-      <el-card v-if="canImport" class="card" shadow="never">
+      <el-card class="card" shadow="never">
         <template #header>Excel 批量建组</template>
         <div class="import-row">
           <el-button @click="downloadTemplate">下载导入模板</el-button>
@@ -74,8 +62,7 @@
           <el-table-column prop="ta_name" label="指导助教" width="120" />
         </el-table>
       </el-card>
-    </el-main>
-  </el-container>
+  </div>
 </template>
 
 <script setup>
