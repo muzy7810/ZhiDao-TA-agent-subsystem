@@ -388,8 +388,8 @@ check("FAQ 命中：source=faq 且返回标准答案", '"source": "faq"' in body
 check("FAQ 答案含标准内容", "docker compose up -d --build" in body)
 check("命中不调用 LLM", _llm_calls["n"] == 0 and _stream_calls["n"] == 0, f"chat={_llm_calls['n']} stream={_stream_calls['n']}")
 
-r = client.get("/api/v1/sessions", headers=H)
-sid7 = r.json()[0]["id"]
+r = client.get("/api/v1/sessions", params={"include_archived": False}, headers=H)
+sid7 = r.json()[0]["id"]  # 仅 active 会话：避免与 [3] 归档会话 updated_at 同秒并列导致排序不稳定
 r = client.get(f"/api/v1/sessions/{sid7}/messages", headers=H)
 faq_msg = next((m for m in r.json() if m["route_source"] == "faq"), None)
 check("FAQ 消息落库 role_name=常见问题", faq_msg is not None and faq_msg["role_name"] == "常见问题")
