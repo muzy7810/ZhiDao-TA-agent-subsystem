@@ -37,6 +37,7 @@ export const api = {
     http.post('/teams/import', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
   createTaskBook: (data) => http.post('/taskbooks', data),
   listTaskBooks: () => http.get('/taskbooks'),
+  listTeamTaskBooks: (teamId) => http.get('/taskbooks', { params: { team_id: teamId } }),
   getPlan: (version) => http.get('/plan', { params: version ? { version } : {} }),
   generatePlan: (taskBookId) => http.post('/plan/generate', { task_book_id: taskBookId }),
   createTask: (data) => http.post('/plan/tasks', data),

@@ -79,7 +79,7 @@ data: {"message": "人话错误描述"}
 | GET | /api/v1/teams/my | 登录 | 学生→本组；助教→所带组；教师→全部 |
 | GET | /api/v1/personas | 登录 | 9 张人设卡公开信息（不含 prompt 正文） |
 | GET | /api/v1/faq?keyword=&tag= | 登录 | FAQ 检索（confirmed，频次降序） |
-| GET | /api/v1/faq/stats | teacher/admin | FAQ 热点：排行 + 标签分布 |
+| GET | /api/v1/faq/stats | teacher/admin 全局热点；ta 跟进指标 | 教师/管理员：排行 + 标签分布 + total；助教：候选待审数 + 今日入库数（scope 字段区分） |
 | GET | /api/v1/faq/candidates | ta/teacher | 候选审核队列 |
 | POST | /api/v1/faq | ta/teacher | 手动创建 confirmed FAQ |
 | POST | /api/v1/faq/{id}/confirm | ta/teacher | 候选编辑后入库 |
@@ -99,7 +99,7 @@ data: {"message": "人话错误描述"}
 | POST | /api/v1/progress/{team_id}/refresh | 手动刷新，生成快照（规则+LLM 融合，无 Key 降级） |
 | GET | /api/v1/progress/{team_id}?limit=30 | 当前 + 历史快照列表 |
 
-另有任务书与规划接口（V0.2 第二批）：POST/GET /api/v1/taskbooks、GET /api/v1/plan、POST /api/v1/plan/generate、POST/PATCH/DELETE /api/v1/plan/tasks[/{id}]、PATCH /api/v1/teams/my/skills。
+另有任务书与规划接口（V0.2 第二批）：POST/GET /api/v1/taskbooks、GET /api/v1/plan、POST /api/v1/plan/generate、POST/PATCH/DELETE /api/v1/plan/tasks[/{id}]、PATCH /api/v1/teams/my/skills。其中 GET /api/v1/taskbooks 分角色：学生（含组长）返回本组全部版本；教师/管理员传 `?team_id=` 只读查看指定组全部版本（缺参 400，组不存在 404）；助教 403。
 
 ## 六、前端对接约定
 

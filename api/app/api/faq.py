@@ -1,10 +1,12 @@
 """FAQ 共性问答：检索、热点统计、候选审核与维护。"""
+import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
 from app.database import get_db
-from app.models import CommonQuestion, User
+from app.models import CommonQuestion, Team, User
 from app.schemas.faq import FaqConfirmIn, FaqCreateIn, FaqPatchIn
 from app.services.faq_matcher import normalize
 
@@ -54,8 +56,35 @@ def search_faq(
 
 
 @faq_router.get("/stats")
-def faq_stats(user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
-    """FAQ 热点统计：频次排行 + 标签分布（教师视角的全局共性堵点）。"""
+def faq_stats(user: User = Depends(require_roles("ta", "teacher", "admin")), db: Session = Depends(get_db)):
+    """FAQ 统计（按角色分流）：
+
+    - teacher/admin：全局热点（频次排行 + 标签分布 + 总数），共性堵点视角
+    - ta：所带组跟进指标（候选待审数 + 今日入库数；FAQ 为全局共性沉淀，候选队列全组通用）
+    """
+    if user.role == "ta":
+        team_ids = [t.id for t in db.query(Team).filter(Team.ta_id == user.id).all()]
+        cand_q = db.query(CommonQuestion).filter(CommonQuestion.status == "candidate")
+        if team_ids:
+            # 候选沉淀为全局共性（team_id=None），但按所属关系取并集口径，避免他组专属候选误入
+            cand_q = cand_q.filter((CommonQuestion.team_id.in_(team_ids)) | (CommonQuestion.team_id.is_(None)))
+        candidate_pending = cand_q.count()
+        today_start = datetime.datetime.combine(datetime.date.today(), datetime.time.min)
+        today_confirmed = (
+            db.query(CommonQuestion)
+            .filter(
+                CommonQuestion.status == "confirmed",
+                CommonQuestion.updated_at >= today_start,
+            )
+            .count()
+        )
+        return {
+            "scope": "ta",
+            "candidate_pending": candidate_pending,
+            "today_confirmed": today_confirmed,
+            "team_count": len(team_ids),
+        }
+
     rows = (
         db.query(CommonQuestion)
         .filter(CommonQuestion.status == "confirmed")
@@ -68,7 +97,7 @@ def faq_stats(user: User = Depends(require_roles("teacher", "admin")), db: Sessi
         for t in r.tags or []:
             tag_count[t] = tag_count.get(t, 0) + 1
     tags = sorted(({"tag": t, "count": c} for t, c in tag_count.items()), key=lambda x: -x["count"])[:10]
-    return {"top": top, "tags": tags, "total": len(rows)}
+    return {"scope": "teacher", "top": top, "tags": tags, "total": len(rows)}
 
 
 @faq_router.get("/candidates")
