@@ -1,5 +1,26 @@
 """全局配置：全部经环境变量注入，Key 不落库。"""
 import os
+from pathlib import Path
+
+
+def _load_env_file() -> None:
+    """加载 api/.env（若存在），不覆盖已存在的环境变量。
+
+    容器部署由 docker compose 的 env_file 注入；此处理服务本地开发，
+    免去每次手动 set 环境变量。
+    """
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip())
+
+
+_load_env_file()
 
 
 def _split_origins(v: str) -> list[str]:
