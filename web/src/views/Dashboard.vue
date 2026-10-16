@@ -37,25 +37,28 @@
         {{ isTa ? 'FAQ 跟进' : 'FAQ 热点（共性问题 TOP10）' }}
       </template>
       <template v-if="isTa">
-        <el-row :gutter="20" v-loading="statsLoading">
-          <el-col :span="10">
-            <div class="ta-stat">
-              <div class="ta-stat-num">{{ stats.candidate_pending ?? 0 }}</div>
-              <div class="ta-stat-label">候选待审</div>
-            </div>
-          </el-col>
-          <el-col :span="10">
-            <div class="ta-stat">
-              <div class="ta-stat-num">{{ stats.today_confirmed ?? 0 }}</div>
-              <div class="ta-stat-label">今日入库</div>
-            </div>
-          </el-col>
-        </el-row>
-        <div class="ta-hint">
-          FAQ 为全局共性沉淀（{{ stats.team_count ?? 0 }} 个所带组共用），可前往
-          <router-link to="/admin/faq-admin">FAQ 管理</router-link>
-          审核候选入库
-        </div>
+        <el-skeleton v-if="statsLoading" :rows="2" animated />
+        <template v-else>
+          <el-row :gutter="20">
+            <el-col :span="10">
+              <div class="ta-stat">
+                <div class="ta-stat-num">{{ stats.candidate_pending ?? 0 }}</div>
+                <div class="ta-stat-label">候选待审</div>
+              </div>
+            </el-col>
+            <el-col :span="10">
+              <div class="ta-stat">
+                <div class="ta-stat-num">{{ stats.today_confirmed ?? 0 }}</div>
+                <div class="ta-stat-label">今日入库</div>
+              </div>
+            </el-col>
+          </el-row>
+          <div class="ta-hint">
+            FAQ 为全局共性沉淀（{{ stats.team_count ?? 0 }} 个所带组共用），可前往
+            <router-link to="/admin/faq-admin">FAQ 管理</router-link>
+            审核候选入库
+          </div>
+        </template>
       </template>
       <el-row v-else :gutter="20">
         <el-col :span="14">
