@@ -14,7 +14,7 @@ export async function streamChat(body, handlers = {}) {
   }
 
   if (!resp.ok) {
-    let msg = `请求失败（HTTP ${resp.status}）`
+    let msg = '服务暂时不可用，请稍后重试'
     try {
       const j = await resp.json()
       msg = typeof j.detail === 'string' ? j.detail : msg

@@ -26,6 +26,10 @@
         </div>
       </el-card>
 
+      <el-card v-if="loading && !current" class="card" shadow="never">
+        <el-skeleton :rows="5" animated />
+      </el-card>
+
       <template v-if="current">
         <el-card class="card" shadow="never">
           <template #header>

@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 指向独立 SQLite，不影响正式库
 _tmpdir = tempfile.mkdtemp(prefix="zd_smoke_")
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmpdir}/smoke.db"
-os.environ.pop("DEEPSEEK_API_KEY", None)
+os.environ["DEEPSEEK_API_KEY"] = ""  # 置空占位：config 的 .env 自动加载用 setdefault，不会覆盖
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -81,7 +81,7 @@ r = client.post(
 body = r.text
 check("SSE 返回 200", r.status_code == 200)
 check("包含 meta 路由事件", "event: meta" in body and '"role_code": "deploy"' in body.replace(" ", " ").replace("\n", ""))
-check("无 Key 给出友好错误", "DEEPSEEK_API_KEY" in body)
+check("无 Key 错误话术面向用户（无技术细节）", "AI 助教暂时休息" in body and "DEEPSEEK_API_KEY" not in body)
 check("用户消息已落库（done 前有 error 降级）", "event: error" in body)
 
 r = client.get("/api/v1/sessions", headers=H)
@@ -224,9 +224,10 @@ tb_list = r.json()
 check("版本列表 2 条且组员可见可回看", tb_list["is_leader"] is False and len(tb_list["items"]) == 2
       and tb_list["items"][0]["version"] == 2 and len(tb_list["items"][1]["content"]) > 0)
 
-# 503：未配置 Key 时 AI 生成给出友好提示
+# 503：未配置 Key 时 AI 生成给出面向用户的话术（技术细节不外露）
 r = client.post("/api/v1/plan/generate", headers=H, json={"task_book_id": tb2_id})
-check("无 Key 生成 503 含提示", r.status_code == 503 and "DEEPSEEK_API_KEY" in r.json()["detail"], r.text[:120])
+check("无 Key 生成 503 友好话术", r.status_code == 503 and "AI 生成暂未开放" in r.json()["detail"]
+      and "DEEPSEEK_API_KEY" not in r.json()["detail"], r.text[:120])
 
 _FAKE_PLAN = {"milestones": [
     {"name": "M1 需求与设计", "suggest_days": 7, "tasks": [

@@ -1,5 +1,6 @@
 """任务书版本、研究规划与看板任务接口。"""
 import datetime
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
@@ -11,6 +12,8 @@ from app.models import PlanTask, ResearchPlan, TaskBook, TeamMember, User
 from app.schemas.plans import PlanGenerateIn, PlanTaskIn, PlanTaskPatch, TaskBookIn
 from app.services import plan_generator
 from app.services.llm_gateway import LLMError
+
+logger = logging.getLogger(__name__)
 
 taskbooks_router = APIRouter(prefix="/taskbooks", tags=["taskbooks"])
 plan_router = APIRouter(prefix="/plan", tags=["plan"])
@@ -181,11 +184,13 @@ async def generate_plan(
     except plan_generator.PlanParseError:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "AI 生成失败（输出无法解析），请重试或手动创建任务")
     except LLMError as e:
+        # 技术细节只进后端日志，学生只看友好话术（docs/02 错误文案约定）
+        logger.error("AI 生成规划失败 team=%s task_book=%s: %s", team.id, tb.id, e)
         if str(e) == "LLM_UNCONFIGURED":
             raise HTTPException(
-                status.HTTP_503_SERVICE_UNAVAILABLE, "未配置 DEEPSEEK_API_KEY，暂时无法 AI 生成；可手动创建任务"
+                status.HTTP_503_SERVICE_UNAVAILABLE, "AI 生成暂未开放：服务配置缺失，请联系助教开启后再试"
             )
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"AI 服务暂时不可用：{str(e)[:120]}")
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "AI 服务暂时不可用，请稍后重试；若持续失败请联系助教")
 
     last = db.query(func.max(ResearchPlan.version)).filter(ResearchPlan.team_id == team.id).scalar() or 0
     plan = ResearchPlan(

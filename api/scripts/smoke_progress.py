@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _tmpdir = tempfile.mkdtemp(prefix="zd_prog_smoke_")
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmpdir}/smoke.db"
-os.environ.pop("DEEPSEEK_API_KEY", None)
+os.environ["DEEPSEEK_API_KEY"] = ""  # 置空占位：config 的 .env 自动加载用 setdefault，不会覆盖
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402

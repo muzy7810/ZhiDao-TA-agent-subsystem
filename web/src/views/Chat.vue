@@ -15,27 +15,32 @@
       </div>
       <el-button type="primary" class="new-btn" @click="newChat">＋ 新会话</el-button>
       <div class="session-list">
-        <div
-          v-for="s in sessions"
-          :key="s.id"
-          class="session-item"
-          :class="{ active: s.id === currentSessionId, archived: s.status === 'archived' }"
-          @click="openSession(s.id)"
-        >
-          <div class="s-title">{{ s.title }}</div>
-          <div class="s-meta">
-            <span>{{ s.created_by }}</span>
-            <span>{{ fmtTime(s.updated_at) }}</span>
-            <el-tag v-if="s.status === 'archived'" size="small" type="info">已归档</el-tag>
-            <el-tag v-else size="small" type="success" effect="plain">组内共享</el-tag>
+        <template v-if="pageLoading">
+          <el-skeleton v-for="n in 3" :key="n" :rows="1" animated style="margin-bottom: 16px" />
+        </template>
+        <template v-else>
+          <div
+            v-for="s in sessions"
+            :key="s.id"
+            class="session-item"
+            :class="{ active: s.id === currentSessionId, archived: s.status === 'archived' }"
+            @click="openSession(s.id)"
+          >
+            <div class="s-title">{{ s.title }}</div>
+            <div class="s-meta">
+              <span>{{ s.created_by }}</span>
+              <span>{{ fmtTime(s.updated_at) }}</span>
+              <el-tag v-if="s.status === 'archived'" size="small" type="info">已归档</el-tag>
+              <el-tag v-else size="small" type="success" effect="plain">组内共享</el-tag>
+            </div>
+            <div class="s-actions">
+              <el-button link size="small" @click.stop="archiveSession(s, s.status === 'active')">
+                {{ s.status === 'active' ? '归档' : '恢复' }}
+              </el-button>
+            </div>
           </div>
-          <div class="s-actions">
-            <el-button link size="small" @click.stop="archiveSession(s, s.status === 'active')">
-              {{ s.status === 'active' ? '归档' : '恢复' }}
-            </el-button>
-          </div>
-        </div>
-        <el-empty v-if="!sessions.length" description="暂无会话" :image-size="60" />
+          <el-empty v-if="!sessions.length" description="暂无会话" :image-size="60" />
+        </template>
       </div>
       <div class="side-footer">
         <span>{{ auth.user?.real_name }}（{{ auth.roleLabel }}）</span>
@@ -62,8 +67,13 @@
 
       <!-- 消息区 -->
       <div class="messages" ref="msgBox">
+        <div v-if="pageLoading || msgLoading" class="msg-skeleton">
+          <el-skeleton :rows="2" animated style="width: 55%; margin-bottom: 20px" />
+          <el-skeleton :rows="4" animated style="width: 55%; margin-bottom: 20px; margin-left: auto" />
+          <el-skeleton :rows="2" animated style="width: 55%" />
+        </div>
         <el-empty
-          v-if="!messages.length"
+          v-else-if="!messages.length"
           description="向你的虚拟研发团队提问，调度者会自动路由到合适角色"
         />
         <div v-for="(m, i) in messages" :key="i" class="msg-row" :class="m.sender === 'user' ? 'right' : 'left'">
@@ -134,6 +144,8 @@ const input = ref('')
 const sending = ref(false)
 const forcedRole = ref(null)
 const msgBox = ref(null)
+const pageLoading = ref(false)
+const msgLoading = ref(false)
 
 const ROLE_EMOJI = {
   dispatcher: '🧭', pm: '📋', project_manager: '🗓️', frontend: '🖥️',
@@ -171,6 +183,7 @@ const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-CN', { month: '
 const scrollBottom = () => nextTick(() => { if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight })
 
 async function loadData() {
+  pageLoading.value = true
   try {
     const [teamRes, personaRes, sessionRes] = await Promise.all([
       api.getMyTeam(), api.getPersonas(), api.listSessions(),
@@ -180,6 +193,8 @@ async function loadData() {
     sessions.value = sessionRes.data
   } catch (e) {
     ElMessage.error(detail(e, '数据加载失败，请刷新重试'))
+  } finally {
+    pageLoading.value = false
   }
 }
 
@@ -191,6 +206,7 @@ function newChat() {
 
 async function openSession(id) {
   if (sending.value) return
+  msgLoading.value = true
   try {
     const { data } = await api.getMessages(id)
     currentSessionId.value = id
@@ -205,6 +221,8 @@ async function openSession(id) {
     scrollBottom()
   } catch (e) {
     ElMessage.error(detail(e, '会话历史加载失败'))
+  } finally {
+    msgLoading.value = false
   }
 }
 
