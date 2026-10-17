@@ -60,13 +60,48 @@
             </template>
           </el-table-column>
           <el-table-column prop="ta_name" label="指导助教" width="120" />
+          <el-table-column v-if="canViewTaskbooks" label="操作" width="100" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openTaskBooks(row)">任务书</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </el-card>
+
+      <!-- 任务书只读查看（教师/管理员） -->
+      <el-dialog v-model="tbDlgVisible" :title="`任务书 · ${tbTeam?.team_no || ''} ${tbTeam?.name || ''}`" width="640px">
+        <div v-loading="tbLoading">
+          <el-alert
+            v-if="!tbItems.length && !tbLoading"
+            type="info"
+            :closable="false"
+            title="该组尚未录入任务书（组长在「我的课题组」页录入）"
+          />
+          <el-timeline v-else style="padding-left: 4px">
+            <el-timeline-item
+              v-for="tb in tbItems"
+              :key="tb.id"
+              :timestamp="`v${tb.version} · ${fmtTime(tb.created_at)}`"
+              :type="tb.version === tbItems[0].version ? 'primary' : ''"
+            >
+              <div class="tb-row">
+                <span class="tb-row-title">{{ tb.title }}</span>
+                <el-button link type="primary" size="small" @click="viewTaskBook(tb)">查看全文</el-button>
+              </div>
+            </el-timeline-item>
+          </el-timeline>
+        </div>
+      </el-dialog>
+
+      <el-dialog v-model="tbViewVisible" :title="viewTb ? `v${viewTb.version} · ${viewTb.title}` : ''" width="720px" append-to-body>
+        <div class="tb-content" v-html="render(viewTb?.content || '')"></div>
+      </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { ElMessage } from 'element-plus'
+import MarkdownIt from 'markdown-it'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, detail } from '../api'
@@ -82,6 +117,38 @@ const file = ref(null)
 const result = ref(null)
 
 const canImport = computed(() => ['teacher', 'ta'].includes(auth.user?.role))
+const canViewTaskbooks = computed(() => ['teacher', 'admin'].includes(auth.user?.role))
+
+const tbDlgVisible = ref(false)
+const tbViewVisible = ref(false)
+const tbLoading = ref(false)
+const tbTeam = ref(null)
+const tbItems = ref([])
+const viewTb = ref(null)
+
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
+const render = (text) => md.render(text || '')
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-CN') : '')
+
+async function openTaskBooks(team) {
+  tbTeam.value = team
+  tbItems.value = []
+  tbDlgVisible.value = true
+  tbLoading.value = true
+  try {
+    const { data } = await api.listTeamTaskBooks(team.id)
+    tbItems.value = data.items
+  } catch (e) {
+    ElMessage.error(detail(e, '任务书加载失败'))
+  } finally {
+    tbLoading.value = false
+  }
+}
+
+function viewTaskBook(tb) {
+  viewTb.value = tb
+  tbViewVisible.value = true
+}
 
 async function loadTeams() {
   loading.value = true
@@ -166,4 +233,7 @@ onMounted(loadTeams)
 .err-table { margin-top: 12px; }
 .member { margin-right: 4px; }
 .username { color: #909399; font-size: 12px; }
+.tb-row { display: flex; align-items: center; gap: 10px; }
+.tb-row-title { font-weight: 600; }
+.tb-content { max-height: 60vh; overflow-y: auto; line-height: 1.7; }
 </style>

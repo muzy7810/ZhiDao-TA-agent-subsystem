@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 指向独立 SQLite，不影响正式库
 _tmpdir = tempfile.mkdtemp(prefix="zd_smoke_")
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmpdir}/smoke.db"
-os.environ.pop("DEEPSEEK_API_KEY", None)
+os.environ["DEEPSEEK_API_KEY"] = ""  # 置空占位：config 的 .env 自动加载用 setdefault，不会覆盖
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -387,8 +387,8 @@ check("FAQ 命中：source=faq 且返回标准答案", '"source": "faq"' in body
 check("FAQ 答案含标准内容", "docker compose up -d --build" in body)
 check("命中不调用 LLM", _llm_calls["n"] == 0 and _stream_calls["n"] == 0, f"chat={_llm_calls['n']} stream={_stream_calls['n']}")
 
-r = client.get("/api/v1/sessions", headers=H)
-sid7 = r.json()[0]["id"]
+r = client.get("/api/v1/sessions", params={"include_archived": False}, headers=H)
+sid7 = r.json()[0]["id"]  # 仅 active 会话：避免与 [3] 归档会话 updated_at 同秒并列导致排序不稳定
 r = client.get(f"/api/v1/sessions/{sid7}/messages", headers=H)
 faq_msg = next((m for m in r.json() if m["route_source"] == "faq"), None)
 check("FAQ 消息落库 role_name=常见问题", faq_msg is not None and faq_msg["role_name"] == "常见问题")
@@ -447,10 +447,16 @@ r = client.get("/api/v1/faq", params={"tag": "部署"}, headers=H)
 check("标签检索", r.status_code == 200 and len(r.json()) >= 1)
 
 r = client.get("/api/v1/faq/stats", headers=HTA)
-check("助教查 stats 403", r.status_code == 403)
+ta_stats = r.json()
+check("助教查 stats 200 含待审与今日入库", r.status_code == 200
+      and ta_stats.get("scope") == "ta" and ta_stats.get("candidate_pending", 0) >= 1
+      and ta_stats.get("today_confirmed", 0) >= 1, str(ta_stats)[:120])
 r = client.get("/api/v1/faq/stats", headers=HTCH)
-check("教师查 stats 排行正确", r.status_code == 200 and r.json()["top"][0]["frequency"] >= 1
+check("教师查 stats 排行正确", r.status_code == 200 and r.json()["scope"] == "teacher"
+      and r.json()["top"][0]["frequency"] >= 1
       and any(t["tag"] == "部署" for t in r.json()["tags"]), r.text[:150])
+r = client.get("/api/v1/faq/stats", headers=H)
+check("学生查 stats 403", r.status_code == 403)
 
 print("\n[8] 教师/助教看板")
 r = client.get("/api/v1/dashboard/teams", headers=H)
@@ -476,6 +482,33 @@ _db8.close()
 r = client.get("/api/v1/dashboard/teams", headers=HTCH)
 healths = {d["team_no"]: d["health"] for d in r.json()}
 check("红黄绿判定 75→green 10→red", healths.get("G01") == "green" and healths.get("G02") == "red", str(healths))
+
+
+print("\n[9] 教师任务书只读查看（权限矩阵）")
+g01_id = dash[0]["id"]
+g02_id = dash[1]["id"]
+r = client.get(f"/api/v1/taskbooks?team_id={g01_id}", headers=HTCH)
+tb_teacher = r.json()
+check("教师指定组只读查看 200", r.status_code == 200 and tb_teacher["team_no"] == "G01"
+      and tb_teacher["is_leader"] is False and len(tb_teacher["items"]) == 2, r.text[:120])
+check("教师视图版本倒序且含全文", tb_teacher["items"][0]["version"] == 2
+      and len(tb_teacher["items"][0]["content"]) > 0)
+r = client.get(f"/api/v1/taskbooks?team_id={g02_id}", headers=HTCH)
+check("教师看他组不串数据", r.status_code == 200 and r.json()["team_no"] == "G02"
+      and r.json()["items"] == [])
+r = client.get("/api/v1/taskbooks", headers=HTCH)
+check("教师不带 team_id 400", r.status_code == 400)
+r = client.get("/api/v1/taskbooks?team_id=99999", headers=HTCH)
+check("教师查不存在组 404", r.status_code == 404)
+r = client.get(f"/api/v1/taskbooks?team_id={g01_id}", headers=HTA)
+check("助教查任务书 403", r.status_code == 403)
+r = client.get(f"/api/v1/taskbooks?team_id={g02_id}", headers=H)
+check("学生带 team_id 仍只返回本组", r.status_code == 200
+      and all(tb["version"] >= 1 for tb in r.json()["items"]))
+r = client.get("/api/v1/taskbooks", headers=Hadm)
+check("管理员不带 team_id 400", r.status_code == 400)
+r = client.get(f"/api/v1/taskbooks?team_id={g01_id}", headers=Hadm)
+check("管理员只读查看 200", r.status_code == 200 and len(r.json()["items"]) == 2)
 
 
 print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")

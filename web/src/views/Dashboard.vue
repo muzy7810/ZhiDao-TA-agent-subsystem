@@ -33,8 +33,34 @@
     </el-row>
 
     <el-card shadow="never" style="margin-top: 6px">
-      <template #header>FAQ 热点（共性问题 TOP10）</template>
-      <el-row :gutter="20">
+      <template #header>
+        {{ isTa ? 'FAQ 跟进' : 'FAQ 热点（共性问题 TOP10）' }}
+      </template>
+      <template v-if="isTa">
+        <el-skeleton v-if="statsLoading" :rows="2" animated />
+        <template v-else>
+          <el-row :gutter="20">
+            <el-col :span="10">
+              <div class="ta-stat">
+                <div class="ta-stat-num">{{ stats.candidate_pending ?? 0 }}</div>
+                <div class="ta-stat-label">候选待审</div>
+              </div>
+            </el-col>
+            <el-col :span="10">
+              <div class="ta-stat">
+                <div class="ta-stat-num">{{ stats.today_confirmed ?? 0 }}</div>
+                <div class="ta-stat-label">今日入库</div>
+              </div>
+            </el-col>
+          </el-row>
+          <div class="ta-hint">
+            FAQ 为全局共性沉淀（{{ stats.team_count ?? 0 }} 个所带组共用），可前往
+            <router-link to="/admin/faq-admin">FAQ 管理</router-link>
+            审核候选入库
+          </div>
+        </template>
+      </template>
+      <el-row v-else :gutter="20">
         <el-col :span="14">
           <el-table :data="stats.top" size="small" v-loading="statsLoading">
             <el-table-column type="index" label="#" width="44" />
@@ -77,7 +103,7 @@ const auth = useAuthStore()
 const loading = ref(false)
 const statsLoading = ref(false)
 const teams = ref([])
-const stats = ref({ top: [], tags: [] })
+const stats = ref({ top: [], tags: [], candidate_pending: 0, today_confirmed: 0, team_count: 0 })
 
 const isTa = computed(() => auth.user?.role === 'ta')
 
@@ -101,7 +127,7 @@ onMounted(async () => {
     const { data } = await faqStats()
     stats.value = data
   } catch (e) {
-    if (e?.response?.status !== 403) ElMessage.error(detail(e, 'FAQ 统计加载失败'))
+    ElMessage.error(detail(e, 'FAQ 统计加载失败'))
   } finally {
     statsLoading.value = false
   }
@@ -118,4 +144,9 @@ onMounted(async () => {
 .muted { color: #c0c4cc; }
 .tag-cloud { display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; }
 .cloud-tag { cursor: default; }
+.ta-stat { text-align: center; padding: 10px 0; }
+.ta-stat-num { font-size: 34px; font-weight: 700; color: #303133; }
+.ta-stat-label { font-size: 13px; color: #909399; margin-top: 4px; }
+.ta-hint { font-size: 12px; color: #909399; margin-top: 10px; }
+.ta-hint a { color: #409eff; text-decoration: none; }
 </style>
