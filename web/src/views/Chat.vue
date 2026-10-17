@@ -52,11 +52,21 @@
     <el-main class="main">
       <!-- 9 角色快捷入口 -->
       <div class="persona-bar">
+        <el-button
+          size="small"
+          round
+          :type="consultMode ? 'primary' : ''"
+          :plain="!consultMode"
+          class="consult-toggle"
+          @click="toggleConsult"
+        >
+          会诊模式
+        </el-button>
         <div
           v-for="p in personas"
           :key="p.role_code"
           class="persona"
-          :class="{ picked: forcedRole?.role_code === p.role_code }"
+          :class="{ picked: isPicked(p) }"
           :title="`${p.role_name}：${p.description}`"
           @click="pickRole(p)"
         >
@@ -91,8 +101,20 @@
 
       <!-- 输入区 -->
       <div class="input-bar">
+        <div v-if="consultMode && consultPicked.length" class="consult-tags">
+          <el-tag
+            v-for="p in consultPicked"
+            :key="p.role_code"
+            closable
+            type="warning"
+            @close="removePicked(p)"
+          >
+            {{ p.role_name }}
+          </el-tag>
+          <span class="consult-hint">已选 {{ consultPicked.length }}/4（至少 2 个），调度者将自动汇总</span>
+        </div>
         <el-tag
-          v-if="forcedRole"
+          v-if="forcedRole && !consultMode"
           closable
           type="warning"
           style="margin-bottom: 6px"
@@ -104,7 +126,7 @@
           v-model="input"
           type="textarea"
           :autosize="{ minRows: 2, maxRows: 6 }"
-          placeholder="输入问题，Enter 发送 / Shift+Enter 换行"
+          :placeholder="consultMode ? '描述问题，勾选的角色将逐一作答，调度者汇总' : '输入问题，Enter 发送 / Shift+Enter 换行'"
           :disabled="sending"
           @keydown.enter.exact.prevent="send"
         />
@@ -115,7 +137,7 @@
           :disabled="!input.trim()"
           @click="send"
         >
-          发送
+          {{ consultMode ? '发起会诊' : '发送' }}
         </el-button>
       </div>
     </el-main>
@@ -146,6 +168,8 @@ const forcedRole = ref(null)
 const msgBox = ref(null)
 const pageLoading = ref(false)
 const msgLoading = ref(false)
+const consultMode = ref(false)
+const consultPicked = ref([])
 
 const ROLE_EMOJI = {
   dispatcher: '🧭', pm: '📋', project_manager: '🗓️', frontend: '🖥️',
@@ -157,6 +181,7 @@ const ROLE_COLOR = {
 }
 const ROUTE_DESC = {
   forced: '定向咨询', l1: '规则路由', l3: 'AI 路由', keep: '上下文延续', fallback: '默认角色', faq: '常见问题库命中',
+  consult: '多角色会诊',
 }
 
 const md = new MarkdownIt({
@@ -242,8 +267,35 @@ function archiveSession(s, toArchive) {
     .catch((e) => ElMessage.error(detail(e, '操作失败')))
 }
 
+function isPicked(p) {
+  if (consultMode.value) return consultPicked.value.some((x) => x.role_code === p.role_code)
+  return forcedRole.value?.role_code === p.role_code
+}
+
+function toggleConsult() {
+  consultMode.value = !consultMode.value
+  forcedRole.value = null
+  if (consultMode.value) ElMessage.info('会诊模式：点击头像勾选 2-4 个角色，调度者自动汇总')
+  else consultPicked.value = []
+}
+
+function removePicked(p) {
+  consultPicked.value = consultPicked.value.filter((x) => x.role_code !== p.role_code)
+}
+
 function pickRole(p) {
   if (sending.value) return
+  if (consultMode.value) {
+    if (p.role_code === 'dispatcher') {
+      ElMessage.info('调度者负责汇总各角色观点，无需勾选')
+      return
+    }
+    const idx = consultPicked.value.findIndex((x) => x.role_code === p.role_code)
+    if (idx >= 0) consultPicked.value.splice(idx, 1)
+    else if (consultPicked.value.length >= 4) ElMessage.warning('会诊最多勾选 4 个角色')
+    else consultPicked.value.push(p)
+    return
+  }
   if (p.role_code === 'dispatcher') {
     forcedRole.value = null
     ElMessage.info('已选择自动路由，直接输入问题即可')
@@ -255,11 +307,23 @@ function pickRole(p) {
 function send() {
   const text = input.value.trim()
   if (!text || sending.value) return
+  let consultRoles = null
+  if (consultMode.value) {
+    if (consultPicked.value.length < 2) {
+      ElMessage.warning('会诊需勾选至少 2 个角色')
+      return
+    }
+    consultRoles = consultPicked.value.map((p) => p.role_code)
+  }
   input.value = ''
   sending.value = true
   messages.value.push({ sender: 'user', content: text })
-  const placeholder = { sender: 'agent', content: '', streaming: true, role_code: null, role_name: null, route_source: null }
-  messages.value.push(placeholder)
+  // 单轮/定向：预建气泡；会诊：由 segment 事件逐段建气泡
+  let cur = null
+  if (!consultRoles) {
+    cur = { sender: 'agent', content: '', streaming: true, role_code: null, role_name: null, route_source: null }
+    messages.value.push(cur)
+  }
   scrollBottom()
 
   streamChat(
@@ -267,27 +331,51 @@ function send() {
       session_id: currentSessionId.value,
       message: text,
       role_code: forcedRole.value?.role_code ?? null,
+      consult_roles: consultRoles ?? [],
     },
     {
       onMeta(m) {
         currentSessionId.value = m.session_id
-        placeholder.role_code = m.route.role_code
-        placeholder.role_name = m.route.role_name
-        placeholder.route_source = m.route.source
+        if (cur && m.route.source !== 'consult') {
+          cur.role_code = m.route.role_code
+          cur.role_name = m.route.role_name
+          cur.route_source = m.route.source
+        }
+      },
+      onSegment(seg) {
+        cur = {
+          sender: 'agent',
+          content: '',
+          streaming: true,
+          role_code: seg.role_code,
+          role_name: seg.summary ? `${seg.role_name} · 汇总` : seg.role_name,
+          route_source: 'consult',
+        }
+        messages.value.push(cur)
+        scrollBottom()
       },
       onDelta(t) {
-        placeholder.content += t
+        if (!cur) {
+          cur = { sender: 'agent', content: '', streaming: true, role_code: null, role_name: null, route_source: null }
+          messages.value.push(cur)
+        }
+        cur.content += t
         scrollBottom()
       },
       onDone() {
-        placeholder.streaming = false
+        if (cur) cur.streaming = false
         sending.value = false
         forcedRole.value = null
+        consultPicked.value = []
         refreshSessions()
       },
       onError(msg) {
-        placeholder.streaming = false
-        placeholder.error = msg
+        if (cur) {
+          cur.streaming = false
+          cur.error = msg
+        } else {
+          messages.value.push({ sender: 'agent', content: '', error: msg })
+        }
         sending.value = false
       },
     },
@@ -388,6 +476,9 @@ onMounted(loadData)
 .content :deep(th), .content :deep(td) { border: 1px solid #dcdfe6; padding: 4px 10px; }
 .typing { color: #909399; }
 .err { color: #f56c6c; margin-top: 6px; font-size: 13px; }
+.consult-toggle { flex-shrink: 0; margin-right: 2px; }
+.consult-tags { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+.consult-hint { font-size: 12px; color: #909399; }
 .input-bar { padding: 12px 15%; border-top: 1px solid #e4e7ed; position: relative; }
 .send-btn { position: absolute; right: calc(15% + 10px); bottom: 20px; }
 </style>

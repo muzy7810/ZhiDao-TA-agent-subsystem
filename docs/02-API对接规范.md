@@ -65,9 +65,16 @@ event: error
 data: {"message": "人话错误描述"}
 ```
 
-- 事件顺序：`meta` → N×`delta` → `done` 或 `error`
-- `route.source` 枚举：`forced`（定向）/ `l1`（关键词路由）/ `l3`（LLM 路由）/ `keep`（多轮延续）/ `fallback`（兜底）/ `faq`（FAQ 标准答案直出，role_code='faq'，不调用 LLM）
-- 前端解析器已实现：`web/src/api/chat.js` 的 `streamChat(body, handlers)`
+会诊模式（`consult_roles` ≥2 个角色时）在 meta 与 delta 之间插入分段事件：
+
+```text
+event: segment
+data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total": 3}
+```
+
+- 事件顺序：`meta` →（会诊：N+1×(`segment` → N×`delta`)，末段带 `"summary": true`，由调度者汇总）→ `done` 或 `error`；前端每收到 `segment` 新建一个气泡，后续 `delta` 归属当前段
+- `route.source` 枚举：`forced`（定向）/ `l1`（关键词路由）/ `l3`（LLM 路由）/ `keep`（多轮延续）/ `fallback`（兜底）/ `faq`（FAQ 标准答案直出，role_code='faq'，不调用 LLM）/ `consult`（多角色会诊，role_code='consult'）
+- 前端解析器已实现：`web/src/api/chat.js` 的 `streamChat(body, handlers)`（会诊段走 `handlers.onSegment`）
 - **新增流式接口必须复用** `app/services/agent_runtime.py` 的 `sse_event()`，不要手拼字符串
 
 ## 五、当前接口清单（V0.1 已实现）
@@ -85,7 +92,7 @@ data: {"message": "人话错误描述"}
 | POST | /api/v1/faq/{id}/confirm | ta/teacher | 候选编辑后入库 |
 | PATCH | /api/v1/faq/{id} | ta/teacher | 编辑 / 停用 / 启用 |
 | GET | /api/v1/dashboard/teams | teacher/admin 全量、ta 所带 | 组进度红黄绿汇总 |
-| POST | /api/v1/agent/chat | 学生 | 对话（自动路由/定向 role_code），SSE |
+| POST | /api/v1/agent/chat | 学生 | 对话三模式：自动路由 / 定向 role_code / 会诊 consult_roles（2-4 个启用角色，dispatcher 自动剔除并负责汇总），SSE |
 | GET | /api/v1/sessions | 学生 | 本组会话列表 ?include_archived= |
 | PATCH | /api/v1/sessions/{id} | 学生 | 归档/恢复 {status} |
 | GET | /api/v1/sessions/{id}/messages | 学生 | 会话历史（组内共享） |
