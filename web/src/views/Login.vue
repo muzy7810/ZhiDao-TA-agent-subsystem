@@ -15,12 +15,20 @@
         </el-button>
       </el-form>
       <el-divider />
-      <div class="demo-accounts">
-        <div class="demo-title">演示账号（V0.1 种子数据）</div>
-        <div>学生：stu101 / Stu@1234（第1组组长）</div>
-        <div>学生：stu102 / Stu@1234（与 stu101 同组，可验证组内共享）</div>
-        <div>管理员：admin / Admin@123456（首登强制改密）</div>
-      </div>
+      <el-collapse class="demo-collapse">
+        <el-collapse-item name="demo">
+          <template #title>
+            <span class="demo-title">演示账号（种子数据，点击展开）</span>
+          </template>
+          <div class="demo-accounts">
+            <div>学生（第1组组长）：stu101 / Stu@1234</div>
+            <div>学生（同组，验证组内共享）：stu102 / Stu@1234</div>
+            <div>助教：ta001 / Ta@123456</div>
+            <div>教师：teacher001 / Teacher@123</div>
+            <div>管理员（首登强制改密）：admin / Admin@123456</div>
+          </div>
+        </el-collapse-item>
+      </el-collapse>
     </el-card>
 
     <el-dialog
@@ -127,6 +135,18 @@ async function onChangePassword() {
   color: #909399;
   font-size: 13px;
   margin: 0 0 20px;
+}
+.demo-collapse {
+  border-top: none;
+  --el-collapse-header-height: 32px;
+}
+.demo-collapse :deep(.el-collapse-item__header) {
+  font-size: 12px;
+  color: #909399;
+  border-bottom: none;
+}
+.demo-collapse :deep(.el-collapse-item__wrap) {
+  border-bottom: none;
 }
 .demo-accounts {
   font-size: 12px;

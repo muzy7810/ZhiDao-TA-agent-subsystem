@@ -1,3 +1,5 @@
+name: zhidao # 显式项目名：目录名为中文等非 ASCII 字符时 compose 归一化为空会导致启动失败
+
 services:
   db:
     image: postgres:16-alpine

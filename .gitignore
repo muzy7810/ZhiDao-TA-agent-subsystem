@@ -6,3 +6,6 @@ node_modules/
 web/dist/
 api/dev_data/
 *.log
+
+# 生产环境密钥（复制 .env.prod.example 填写，勿提交）
+.env.prod
