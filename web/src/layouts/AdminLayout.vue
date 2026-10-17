@@ -7,6 +7,7 @@
         <router-link to="/admin/faq-admin" class="nav-item">FAQ 管理</router-link>
         <router-link v-if="auth.user?.role === 'ta'" to="/admin/personas" class="nav-item">人设卡</router-link>
         <router-link to="/admin/manage" class="nav-item">组管理</router-link>
+        <router-link v-if="auth.user?.role === 'admin'" to="/admin/stats" class="nav-item">用量统计</router-link>
       </div>
       <div class="right">
         <span class="who">{{ auth.user?.real_name }}（{{ auth.roleLabel }}）</span>

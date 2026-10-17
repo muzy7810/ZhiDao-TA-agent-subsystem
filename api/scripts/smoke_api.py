@@ -661,6 +661,24 @@ check("跨组关键词不泄漏他组会话", r.status_code == 200
       and all("docker" not in json.dumps(s, ensure_ascii=False) for s in r.json()))
 
 
+print("\n[13] 管理员用量统计（LLM 按日 / 存储 / 用户）")
+check("学生查统计 403", client.get("/api/v1/admin/stats", headers=H).status_code == 403)
+check("助教查统计 403", client.get("/api/v1/admin/stats", headers=HTA).status_code == 403)
+check("教师查统计 403", client.get("/api/v1/admin/stats", headers=HTCH).status_code == 403)
+r = client.get("/api/v1/admin/stats", headers=Hadm)
+data = r.json()
+check("管理员查统计 200", r.status_code == 200)
+check("LLM 累计与按日聚合（含会诊段）", data["llm_total"]["calls"] >= 3 and len(data["llm_daily"]) >= 1
+      and all(d["date"].count("-") == 2 for d in data["llm_daily"])
+      and all(d["calls"] >= 1 for d in data["llm_daily"]), str(data["llm_total"]))
+check("用户数与角色分布", data["users"]["total"] >= 8 and data["users"]["by_role"].get("student", 0) >= 7,
+      str(data["users"]))
+check("存储概况覆盖 14 张表", len(data["storage"]) == 14
+      and {s["table"] for s in data["storage"]} >= {"user", "chat_message", "agent_persona_history"})
+storage_map = {s["table"]: s["rows"] for s in data["storage"]}
+check("用户表行数与统计口径一致", storage_map["user"] == data["users"]["total"])
+
+
 print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")
 if FAIL:
     print("失败项：", FAIL)
