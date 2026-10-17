@@ -512,6 +512,74 @@ r = client.get(f"/api/v1/taskbooks?team_id={g01_id}", headers=Hadm)
 check("管理员只读查看 200", r.status_code == 200 and len(r.json()["items"]) == 2)
 
 
+print("\n[10] 会诊模式（多角色分段 + 调度者汇总）")
+_cand_before = len(client.get("/api/v1/faq/candidates", headers=HTA).json())
+
+
+async def _consult_stream(messages, usage_box=None, temperature=None, max_tokens=None):
+    if usage_box is not None:
+        usage_box["prompt_tokens"] = 10
+        usage_box["completion_tokens"] = 5
+    yield "这是该角色的会诊观点。"
+    return
+
+
+_rt.stream_chat = _consult_stream
+
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "技术选型和排期应该怎么定？", "role_code": None, "consult_roles": ["deploy", "test"]},
+)
+body = r.text
+check("会诊 SSE 200 且 3 段 segment", r.status_code == 200 and body.count("event: segment") == 3)
+check("分段标注角色归属", '"role_code": "deploy"' in body.replace(" ", " ") and '"role_code": "test"' in body.replace(" ", " "))
+check("汇总段带 summary 标记", '"summary": true' in body.replace(" ", " ") or '"summary":true' in body.replace(" ", ""))
+check("meta.source=consult", '"source": "consult"' in body.replace(" ", " ") or '"source":"consult"' in body.replace(" ", ""))
+check("done 汇总各段 tokens", '"tokens_in": 30' in body.replace(" ", " "), body[body.rfind("event: done"):][:120])
+
+done_data = body[body.rfind("event: done"):]
+done_line = next(line for line in done_data.splitlines() if line.startswith("data: "))
+sid10 = json.loads(done_line[len("data: "):])["session_id"]
+r = client.get("/api/v1/sessions", params={"include_archived": False}, headers=H)
+consult_s = next(s for s in r.json() if s["id"] == sid10)
+check("会诊会话标题带标记", consult_s["title"].startswith("[会诊]"), consult_s["title"])
+r = client.get(f"/api/v1/sessions/{sid10}/messages", headers=H)
+consult_msgs = [m for m in r.json() if m["route_source"] == "consult"]
+check("按角色分行落库可还原分段", len(consult_msgs) == 3
+      and [m["agent_role"] for m in consult_msgs] == ["deploy", "test", "dispatcher"],
+      str([m["agent_role"] for m in consult_msgs]))
+check("会诊问题不沉淀候选", len(client.get("/api/v1/faq/candidates", headers=HTA).json()) == _cand_before)
+
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "只有一个角色", "role_code": None, "consult_roles": ["deploy"]},
+)
+check("单角色会诊 400", r.status_code == 400, r.text[:80])
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "未知角色", "role_code": None, "consult_roles": ["deploy", "nope"]},
+)
+check("未知角色会诊 400", r.status_code == 400)
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "超四个角色", "role_code": None,
+          "consult_roles": ["deploy", "test", "frontend", "backend", "algorithm"]},
+)
+check("超 4 角色会诊被 schema 拒绝 422", r.status_code == 422)
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "定向与会诊冲突", "role_code": "deploy", "consult_roles": ["deploy", "test"]},
+)
+check("定向与会诊互斥 400", r.status_code == 400)
+# 调度者无需勾选：consult_roles 含 dispatcher 时被剔除，只剩 1 个 → 400
+r = client.post(
+    "/api/v1/agent/chat", headers=H,
+    json={"session_id": None, "message": "调度者不算会诊角色", "role_code": None, "consult_roles": ["dispatcher", "deploy"]},
+)
+check("dispatcher 剔除后不足 2 个 400", r.status_code == 400)
+_rt.stream_chat = _orig_stream
+
+
 print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")
 if FAIL:
     print("失败项：", FAIL)

@@ -63,6 +63,26 @@ def build_messages(db: Session, team: Team, persona: AgentPersona, session: Chat
     return messages
 
 
+def _get_or_create_session(
+    db: Session, team: Team, user: User, session_id: int | None, message: str, title_prefix: str = ""
+) -> ChatSession:
+    """会话：新建或校验归属（run_chat / run_consult 共用）。"""
+    if session_id is None:
+        session = ChatSession(
+            team_id=team.id, user_id=user.id, title=f"{title_prefix}{message[:30]}", status="active"
+        )
+        db.add(session)
+        db.commit()
+        db.refresh(session)
+        return session
+    session = db.get(ChatSession, session_id)
+    if session is None or session.team_id != team.id:
+        raise ValueError("会话不存在或不属于本组")
+    if session.status == "archived":
+        raise ValueError("该会话已归档，请先恢复后再继续")
+    return session
+
+
 async def run_chat(
     db: Session,
     user: User,
@@ -73,21 +93,11 @@ async def run_chat(
 ) -> AsyncIterator[str]:
     """完整的单轮对话编排，产出 SSE 事件流。"""
     # 1. 会话：新建或校验归属
-    if session_id is None:
-        session = ChatSession(
-            team_id=team.id, user_id=user.id, title=body_message[:30], status="active"
-        )
-        db.add(session)
-        db.commit()
-        db.refresh(session)
-    else:
-        session = db.get(ChatSession, session_id)
-        if session is None or session.team_id != team.id:
-            yield sse_event("error", {"message": "会话不存在或不属于本组"})
-            return
-        if session.status == "archived":
-            yield sse_event("error", {"message": "该会话已归档，请先恢复后再继续"})
-            return
+    try:
+        session = _get_or_create_session(db, team, user, session_id, body_message)
+    except ValueError as e:
+        yield sse_event("error", {"message": str(e)})
+        return
 
     # 2. 用户消息落库
     db.add(ChatMessage(session_id=session.id, sender="user", content=body_message))
@@ -199,3 +209,173 @@ async def run_chat(
 
     # 6. 未命中 FAQ 的问题沉淀为候选（含 LLM 失败轮次；candidate 有人工审核兜底）
     record_candidate(db, body_message)
+
+
+async def run_consult(
+    db: Session,
+    user: User,
+    team: Team,
+    body_message: str,
+    session_id: int | None,
+    roles: list[str],
+) -> AsyncIterator[str]:
+    """会诊模式：勾选 ≥2 角色独立串行作答（互不可见），调度者最后汇总。
+
+    SSE 序列：meta → N×(segment → delta…) → segment(summary) → delta… → done。
+    每段各落一条 ChatMessage（route_source='consult'，agent_role=角色），历史按行还原分段。
+    """
+    # 1. 会话：新建或校验归属（会诊会话标题加标记，便于侧栏识别）
+    try:
+        session = _get_or_create_session(db, team, user, session_id, body_message, title_prefix="[会诊]")
+    except ValueError as e:
+        yield sse_event("error", {"message": str(e)})
+        return
+
+    # 2. 用户消息落库（会诊不命中 FAQ、不路由、不沉淀候选）
+    db.add(ChatMessage(session_id=session.id, sender="user", content=body_message))
+    db.commit()
+
+    # 3. 各角色人设与独立上下文（先全部构建，保证角色间互不可见）
+    prepared: list[tuple[AgentPersona, list[dict]]] = []
+    for role_code in roles:
+        persona = get_persona(db, role_code)
+        if persona is None:  # 兜底：人设缺失时用通用提示词
+            persona = AgentPersona(role_code=role_code, role_name=role_code, system_prompt="你是一位研发指导专家。")
+        prepared.append((persona, build_messages(db, team, persona, session, body_message)))
+
+    def _summary_messages(answers: list[tuple[str, str]]) -> list[dict]:
+        persona = get_persona(db, "dispatcher")
+        if persona is None:
+            persona = AgentPersona(role_code="dispatcher", role_name="调度者", system_prompt="你是研发团队的调度者，负责汇总会诊意见。")
+        parts = "\n\n".join(f"【{name}的观点】\n{content}" for name, content in answers)
+        return [
+            {"role": "system", "content": f"{persona.system_prompt}\n\n【团队背景】\n{_team_context(db, team)}"},
+            {
+                "role": "user",
+                "content": (
+                    f"团队成员针对问题「{body_message}」的会诊观点如下：\n\n{parts}\n\n"
+                    "请汇总以上各位角色的观点：先给出一致结论，再列出分歧点，最后给出下一步行动建议。"
+                ),
+            },
+        ]
+
+    yield sse_event(
+        "meta",
+        {
+            "session_id": session.id,
+            "route": {
+                "role_code": "consult",
+                "role_name": "多角色会诊",
+                "source": "consult",
+                "roles": [{"role_code": p.role_code, "role_name": p.role_name} for p, _ in prepared],
+            },
+        },
+    )
+
+    # 4. 各角色串行作答（分段流式，逐段落库）
+    answers: list[tuple[str, str]] = []
+    tokens_total = {"prompt_tokens": 0, "completion_tokens": 0}
+    for index, (persona, messages) in enumerate(prepared, start=1):
+        yield sse_event(
+            "segment",
+            {
+                "role_code": persona.role_code,
+                "role_name": persona.role_name,
+                "index": index,
+                "total": len(prepared) + 1,
+            },
+        )
+        usage_box: dict = {}
+        full: list[str] = []
+        try:
+            async for delta in stream_chat(messages, usage_box=usage_box):
+                full.append(delta)
+                yield sse_event("delta", {"content": delta})
+        except LLMError as e:
+            # 技术细节只进日志（同 docs/02 错误文案约定）；失败即中止后续角色
+            logger.error("会诊角色回答失败 session=%s role=%s: %s", session.id, persona.role_code, e)
+            yield sse_event("error", {"message": FRIENDLY_LLM_ERROR})
+            content = FALLBACK_REPLY
+            db.add(
+                ChatMessage(
+                    session_id=session.id,
+                    sender="agent",
+                    agent_role=persona.role_code,
+                    route_source="consult",
+                    content=content,
+                )
+            )
+            if session.title == "新会话":
+                session.title = f"[会诊]{body_message[:27]}"
+            session.last_role = "dispatcher"
+            db.commit()
+            return
+        content = "".join(full)
+        answers.append((persona.role_name, content))
+        tokens_total["prompt_tokens"] += usage_box.get("prompt_tokens") or 0
+        tokens_total["completion_tokens"] += usage_box.get("completion_tokens") or 0
+        db.add(
+            ChatMessage(
+                session_id=session.id,
+                sender="agent",
+                agent_role=persona.role_code,
+                route_source="consult",
+                content=content,
+                tokens=(usage_box.get("prompt_tokens") or 0) + (usage_box.get("completion_tokens") or 0) or None,
+                tokens_in=usage_box.get("prompt_tokens"),
+            )
+        )
+        db.commit()
+
+    # 5. 调度者汇总段
+    summary_persona = get_persona(db, "dispatcher")
+    yield sse_event(
+        "segment",
+        {
+            "role_code": "dispatcher",
+            "role_name": summary_persona.role_name if summary_persona else "调度者",
+            "index": len(prepared) + 1,
+            "total": len(prepared) + 1,
+            "summary": True,
+        },
+    )
+    usage_box: dict = {}
+    full: list[str] = []
+    try:
+        async for delta in stream_chat(_summary_messages(answers), usage_box=usage_box):
+            full.append(delta)
+            yield sse_event("delta", {"content": delta})
+    except LLMError as e:
+        logger.error("会诊汇总失败 session=%s: %s", session.id, e)
+        yield sse_event("error", {"message": FRIENDLY_LLM_ERROR})
+        content = FALLBACK_REPLY
+    else:
+        content = "".join(full)
+    tokens_total["prompt_tokens"] += usage_box.get("prompt_tokens") or 0
+    tokens_total["completion_tokens"] += usage_box.get("completion_tokens") or 0
+    db.add(
+        ChatMessage(
+            session_id=session.id,
+            sender="agent",
+            agent_role="dispatcher",
+            route_source="consult",
+            content=content,
+            tokens=(usage_box.get("prompt_tokens") or 0) + (usage_box.get("completion_tokens") or 0) or None,
+            tokens_in=usage_box.get("prompt_tokens"),
+        )
+    )
+    if session.title == "新会话":
+        session.title = f"[会诊]{body_message[:27]}"
+    session.last_role = "dispatcher"
+    db.commit()
+
+    yield sse_event(
+        "done",
+        {
+            "session_id": session.id,
+            "role_code": "dispatcher",
+            "role_name": "调度者",
+            "tokens_in": tokens_total["prompt_tokens"] or None,
+            "tokens_out": tokens_total["completion_tokens"] or None,
+        },
+    )
