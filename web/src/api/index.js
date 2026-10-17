@@ -27,8 +27,10 @@ export const api = {
   changePassword: (data) => http.post('/auth/change-password', data),
   getMyTeam: () => http.get('/teams/my'),
   getPersonas: () => http.get('/personas'),
-  listSessions: (includeArchived = true) =>
-    http.get('/sessions', { params: { include_archived: includeArchived } }),
+  listSessions: (includeArchived = true, keyword = '') =>
+    http.get('/sessions', {
+      params: { include_archived: includeArchived, ...(keyword.trim() ? { keyword: keyword.trim() } : {}) },
+    }),
   getMessages: (sessionId) => http.get(`/sessions/${sessionId}/messages`),
   patchSession: (sessionId, data) => http.patch(`/sessions/${sessionId}`, data),
   listTeams: () => http.get('/teams'),

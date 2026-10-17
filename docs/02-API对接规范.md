@@ -96,7 +96,7 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 | PATCH | /api/v1/faq/{id} | ta/teacher | 编辑 / 停用 / 启用 |
 | GET | /api/v1/dashboard/teams | teacher/admin 全量、ta 所带 | 组进度红黄绿汇总 |
 | POST | /api/v1/agent/chat | 学生 | 对话三模式：自动路由 / 定向 role_code / 会诊 consult_roles（2-4 个启用角色，dispatcher 自动剔除并负责汇总），SSE |
-| GET | /api/v1/sessions | 学生 | 本组会话列表 ?include_archived= |
+| GET | /api/v1/sessions | 学生 | 本组会话列表 ?include_archived= ；?keyword= 按标题或消息内容检索（仅本组范围） |
 | PATCH | /api/v1/sessions/{id} | 学生 | 归档/恢复 {status} |
 | GET | /api/v1/sessions/{id}/messages | 学生 | 会话历史（组内共享） |
 | GET | /health | 公开 | 健康检查 |

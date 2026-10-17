@@ -14,6 +14,15 @@
         <router-link to="/faq" class="nav-link">❓ 常见问题</router-link>
       </div>
       <el-button type="primary" class="new-btn" @click="newChat">＋ 新会话</el-button>
+      <el-input
+        v-model="searchKw"
+        class="session-search"
+        placeholder="搜索会话标题 / 内容"
+        size="small"
+        clearable
+        :prefix-icon="Search"
+        @input="onSearch"
+      />
       <div class="session-list">
         <template v-if="pageLoading">
           <el-skeleton v-for="n in 3" :key="n" :rows="1" animated style="margin-bottom: 16px" />
@@ -39,7 +48,7 @@
               </el-button>
             </div>
           </div>
-          <el-empty v-if="!sessions.length" description="暂无会话" :image-size="60" />
+          <el-empty v-if="!sessions.length" :description="searchKw ? '无匹配会话' : '暂无会话'" :image-size="60" />
         </template>
       </div>
       <div class="side-footer">
@@ -146,6 +155,7 @@
 
 <script setup>
 import { ElMessage } from 'element-plus'
+import { Search } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
 import { nextTick, onMounted, ref } from 'vue'
@@ -170,6 +180,8 @@ const pageLoading = ref(false)
 const msgLoading = ref(false)
 const consultMode = ref(false)
 const consultPicked = ref([])
+const searchKw = ref('')
+let searchTimer = null
 
 const ROLE_EMOJI = {
   dispatcher: '🧭', pm: '📋', project_manager: '🗓️', frontend: '🖥️',
@@ -211,7 +223,7 @@ async function loadData() {
   pageLoading.value = true
   try {
     const [teamRes, personaRes, sessionRes] = await Promise.all([
-      api.getMyTeam(), api.getPersonas(), api.listSessions(),
+      api.getMyTeam(), api.getPersonas(), api.listSessions(true, searchKw.value),
     ])
     team.value = teamRes.data.teams[0] || null
     personas.value = personaRes.data
@@ -221,6 +233,11 @@ async function loadData() {
   } finally {
     pageLoading.value = false
   }
+}
+
+function onSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(refreshSessions, 300)
 }
 
 function newChat() {
@@ -253,7 +270,7 @@ async function openSession(id) {
 
 async function refreshSessions() {
   try {
-    const { data } = await api.listSessions()
+    const { data } = await api.listSessions(true, searchKw.value)
     sessions.value = data
   } catch { /* ignore */ }
 }
@@ -412,7 +429,8 @@ onMounted(loadData)
 }
 .nav-link:hover { background: #ecf5ff; }
 .nav-link.router-link-active { background: #d9ecff; color: #409eff; font-weight: 600; }
-.new-btn { width: 100%; margin-bottom: 12px; }
+.new-btn { width: 100%; margin-bottom: 8px; }
+.session-search { margin-bottom: 10px; }
 .session-list { flex: 1; overflow-y: auto; }
 .session-item {
   padding: 8px 10px;
