@@ -1,4 +1,6 @@
 """进度感知接口：仓库绑定（组内共享）、手动刷新、快照查询。"""
+import logging
+
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -9,6 +11,8 @@ from app.database import get_db
 from app.models import PlanTask, ProgressSnapshot, ResearchPlan, Team, TeamMember, User
 from app.services.llm_gateway import LLMError, chat_once
 from app.services.progress import analyzer
+
+logger = logging.getLogger(__name__)
 
 progress_router = APIRouter(prefix="/progress", tags=["progress"])
 
@@ -92,7 +96,11 @@ async def refresh_progress(
     except ValueError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
     except Exception as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"仓库分析失败：{str(e)[:200]}")
+        # 克隆/分析异常细节（网络、git 报错）只进日志，学生看友好话术
+        logger.error("仓库分析失败 team=%s repo=%s: %s", team.id, team.repo_url, e, exc_info=True)
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "仓库暂时无法分析：请确认仓库地址可公开访问后重试；若持续失败请联系助教"
+        )
 
     task_progress = _task_progress(db, team.id)
     rule_stage, rule_progress = analyzer.rule_stage_progress(features, task_progress)

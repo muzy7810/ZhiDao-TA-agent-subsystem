@@ -38,13 +38,23 @@
 
     <el-main v-loading="loading">
       <el-alert
-        v-if="!current"
+        v-if="!current && !loading"
         type="info"
         :closable="false"
         title="还没有研究规划：组长可在「我的课题组」录入任务书后点右上角「AI 生成规划」，或直接手动创建任务"
       />
-      <div v-if="!current" class="empty-actions">
+      <div v-if="!current && !loading" class="empty-actions">
         <el-button type="primary" @click="openAdd('')">手动创建第一个任务</el-button>
+      </div>
+
+      <div v-if="loading && !current" class="board">
+        <div v-for="n in 3" :key="n" class="board-col">
+          <div class="col-head"><el-skeleton :rows="0" animated style="width: 80px" /></div>
+          <div class="col-body" style="padding-top: 4px">
+            <el-skeleton :rows="4" animated style="margin-bottom: 10px" />
+            <el-skeleton :rows="3" animated />
+          </div>
+        </div>
       </div>
 
       <div v-if="current" class="board">

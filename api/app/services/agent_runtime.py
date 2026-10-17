@@ -1,5 +1,6 @@
 """智能体运行时：路由 → 组装上下文 → SSE 流式回答 → 消息落库。"""
 import json
+import logging
 from collections.abc import AsyncIterator
 
 from sqlalchemy.orm import Session
@@ -10,10 +11,14 @@ from app.services import router as router_svc
 from app.services.faq_matcher import match_confirmed, record_candidate
 from app.services.llm_gateway import LLMError, stream_chat
 
+logger = logging.getLogger(__name__)
+
 FALLBACK_REPLY = (
     "抱歉，AI 服务暂时不可用（可能是网络波动或额度问题）。"
     "你的问题已记录，请稍后重试；若持续失败请联系助教检查 LLM 配置。"
 )
+# 面向学生的错误话术：技术细节（Key/HTTP 码/响应体）只进后端日志
+FRIENDLY_LLM_ERROR = "AI 助教暂时休息，请稍后重试；若持续失败请联系助教处理。"
 
 
 def sse_event(event: str, data: dict) -> str:
@@ -124,6 +129,7 @@ async def run_chat(
             body_message, forced_role=forced_role, last_role=session.last_role
         )
     except Exception:
+        logger.warning("路由失败，降级默认角色 session=%s", session.id, exc_info=True)
         role_code, route_source = "backend", "fallback"
 
     persona = get_persona(db, role_code)
@@ -153,10 +159,12 @@ async def run_chat(
             full.append(delta)
             yield sse_event("delta", {"content": delta})
     except LLMError as e:
+        # 技术细节（Key 配置/HTTP 状态/响应体）只进后端日志，学生只看友好话术
         if settings.DEEPSEEK_API_KEY == "":
-            yield sse_event("error", {"message": "LLM 未配置：请在 .env 中设置 DEEPSEEK_API_KEY 后重启"})
+            logger.error("LLM 未配置（DEEPSEEK_API_KEY 缺失），对话降级 session=%s", session.id)
         else:
-            yield sse_event("error", {"message": f"AI 服务暂时不可用：{str(e)[:200]}"})
+            logger.error("LLM 流式回答失败 session=%s role=%s: %s", session.id, persona.role_code, e)
+        yield sse_event("error", {"message": FRIENDLY_LLM_ERROR})
         content = FALLBACK_REPLY
     else:
         content = "".join(full)

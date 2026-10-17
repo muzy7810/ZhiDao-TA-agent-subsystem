@@ -7,7 +7,14 @@
       :closable="false"
       title="暂无课题组：可在「组管理」页通过 Excel 批量导入"
     />
-    <el-row :gutter="14">
+    <el-row v-if="loading && !teams.length" :gutter="14">
+      <el-col v-for="n in 4" :key="n" :xs="24" :sm="12" :md="8" :lg="6" style="margin-bottom: 14px">
+        <el-card shadow="hover" class="team-card">
+          <el-skeleton :rows="4" animated />
+        </el-card>
+      </el-col>
+    </el-row>
+    <el-row v-else :gutter="14">
       <el-col v-for="t in teams" :key="t.id" :xs="24" :sm="12" :md="8" :lg="6" style="margin-bottom: 14px">
         <el-card shadow="hover" class="team-card">
           <div class="tc-head">
