@@ -32,15 +32,34 @@ class SessionOut(BaseModel):
 @router.get("")
 def list_sessions(
     include_archived: bool = True,
+    keyword: str | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """本组会话列表（组内共享）。"""
+    """本组会话列表（组内共享）。?keyword= 按标题或消息内容检索（仅本组范围）。"""
     team = get_student_team(db, user)
     q = db.query(ChatSession).filter(ChatSession.team_id == team.id)
     if not include_archived:
         q = q.filter(ChatSession.status == "active")
     sessions = q.order_by(ChatSession.updated_at.desc()).all()
+
+    if keyword and keyword.strip():
+        kw = keyword.strip()
+        # 标题命中优先；再补消息内容命中（仍限本组会话，防跨组探测）
+        hit_ids = {s.id for s in sessions if kw in s.title}
+        if sessions:
+            msg_hits = (
+                db.query(ChatMessage.session_id)
+                .filter(
+                    ChatMessage.session_id.in_([s.id for s in sessions]),
+                    ChatMessage.content.contains(kw),
+                )
+                .distinct()
+                .all()
+            )
+            hit_ids |= {m[0] for m in msg_hits}
+        sessions = [s for s in sessions if s.id in hit_ids]
+
     user_ids = {s.user_id for s in sessions}
     users = {u.id: u.real_name or u.username for u in db.query(User).filter(User.id.in_(user_ids or {0}))}
     return [

@@ -644,6 +644,23 @@ check("无 Key 试问 503 友好话术", r.status_code == 503 and "DEEPSEEK_API_
 _db.close()
 
 
+print("\n[12] 会话关键词检索（标题 + 消息内容，限本组）")
+r = client.get("/api/v1/sessions", headers=H)
+all_sessions = r.json()
+check("无 keyword 返回全量", r.status_code == 200 and len(all_sessions) >= 2, str(len(all_sessions)))
+kw_title = all_sessions[0]["title"][:6]
+r = client.get("/api/v1/sessions", params={"keyword": kw_title}, headers=H)
+check("标题命中且全部包含关键词", r.status_code == 200 and len(r.json()) >= 1
+      and all(kw_title in s["title"] for s in r.json()), f"kw={kw_title} n={len(r.json())}")
+r = client.get("/api/v1/sessions", params={"keyword": "docker compose"}, headers=H)
+check("消息内容命中", r.status_code == 200 and len(r.json()) >= 1)
+r = client.get("/api/v1/sessions", params={"keyword": "绝对不存在的关键词xyz"}, headers=H)
+check("无命中返回空列表", r.status_code == 200 and r.json() == [])
+r = client.get("/api/v1/sessions", params={"keyword": "docker compose"}, headers=H2)
+check("跨组关键词不泄漏他组会话", r.status_code == 200
+      and all("docker" not in json.dumps(s, ensure_ascii=False) for s in r.json()))
+
+
 print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")
 if FAIL:
     print("失败项：", FAIL)
