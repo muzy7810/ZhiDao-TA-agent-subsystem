@@ -85,6 +85,9 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 | POST | /api/v1/auth/change-password | 登录 | 改密（首登强制） |
 | GET | /api/v1/teams/my | 登录 | 学生→本组；助教→所带组；教师→全部 |
 | GET | /api/v1/personas | 登录 | 9 张人设卡公开信息（不含 prompt 正文） |
+| GET | /api/v1/personas/manage | ta/teacher | 人设卡管理列表（含 system_prompt、版本号与版本历史） |
+| PUT | /api/v1/personas/manage/{role_code} | ta/teacher | 保存产生新版本（历史链完整：补记旧版快照 + 记录新版） |
+| POST | /api/v1/personas/manage/{role_code}/test | ta/teacher | 试问调试：即时返回回答，不落库；body.system_prompt 可传草稿即时验证 |
 | GET | /api/v1/faq?keyword=&tag= | 登录 | FAQ 检索（confirmed，频次降序） |
 | GET | /api/v1/faq/stats | teacher/admin 全局热点；ta 跟进指标 | 教师/管理员：排行 + 标签分布 + total；助教：候选待审数 + 今日入库数（scope 字段区分） |
 | GET | /api/v1/faq/candidates | ta/teacher | 候选审核队列 |

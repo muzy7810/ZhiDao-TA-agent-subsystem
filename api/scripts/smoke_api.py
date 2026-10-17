@@ -580,6 +580,70 @@ check("dispatcher 剔除后不足 2 个 400", r.status_code == 400)
 _rt.stream_chat = _orig_stream
 
 
+print("\n[11] 人设卡管理（版本历史 + 试问调试）")
+import app.api.personas as _pers  # noqa: E402
+
+check("学生查管理列表 403", client.get("/api/v1/personas/manage", headers=H).status_code == 403)
+check("学生改人设卡 403", client.put(
+    "/api/v1/personas/manage/deploy", headers=H, json={"system_prompt": "x"}).status_code == 403)
+check("学生试问 403", client.post(
+    "/api/v1/personas/manage/deploy/test", headers=H, json={"question": "hi"}).status_code == 403)
+
+r = client.get("/api/v1/personas/manage", headers=HTA)
+rows = r.json()
+check("助教管理列表 9 张含 prompt", r.status_code == 200 and len(rows) == 9
+      and all(p["system_prompt"] for p in rows))
+check("版本历史初始为空", all(p["history"] == [] for p in rows))
+
+r = client.put(
+    "/api/v1/personas/manage/deploy", headers=HTA,
+    json={"system_prompt": "你是部署工程师（v2 草稿）。", "description": "部署与上线指导"},
+)
+check("首次保存产生 v2 且补记 v1 快照", r.status_code == 200 and r.json()["version"] == 2
+      and [h["version"] for h in r.json()["history"]] == [2, 1]
+      and "部署" in r.json()["history"][1]["system_prompt"],
+      str([h["version"] for h in r.json().get("history", [])]))
+r = client.put("/api/v1/personas/manage/deploy", headers=HTA, json={"system_prompt": "你是部署工程师（v3 草稿）。"})
+check("再次保存递增 v3", r.status_code == 200 and r.json()["version"] == 3 and len(r.json()["history"]) == 3)
+r = client.put("/api/v1/personas/manage/deploy", headers=HTA, json={"system_prompt": "", "role_name": ""})
+check("空 prompt 422", r.status_code == 422)
+
+r = client.get("/api/v1/personas", headers=H)
+check("学生公开卡仍不含 prompt", r.status_code == 200 and "system_prompt" not in r.json()[0])
+
+from app.models import ChatMessage as _CM  # noqa: E402
+
+_orig_persona_chat = _pers.chat_once
+_captured: dict = {}
+
+
+async def _fake_test_chat(messages, temperature=0.0, max_tokens=100):
+    _captured["system"] = messages[0]["content"]
+    _captured["question"] = messages[1]["content"]
+    return "【试问回答】灰度发布后再全量。", {"prompt_tokens": 8, "completion_tokens": 4}
+
+
+_pers.chat_once = _fake_test_chat
+_db = sessionmaker(bind=engine)()
+_cnt_before = _db.query(_CM).count()
+r = client.post(
+    "/api/v1/personas/manage/deploy/test", headers=HTA,
+    json={"question": "上线流程怎么走？", "system_prompt": "草稿版提示词-XYZ"},
+)
+check("试问 200 返回回答", r.status_code == 200 and "试问回答" in r.json()["answer"], r.text[:100])
+check("试问使用草稿 prompt", _captured["system"] == "草稿版提示词-XYZ")
+check("试问不落库", _db.query(_CM).count() == _cnt_before)
+r = client.post("/api/v1/personas/manage/deploy/test", headers=HTA, json={"question": "q"})
+check("试问缺省用已存 prompt", _captured["system"] == "你是部署工程师（v3 草稿）。")
+check("教师试问 200", client.post(
+    "/api/v1/personas/manage/deploy/test", headers=HTCH, json={"question": "q"}).status_code == 200)
+_pers.chat_once = _orig_persona_chat
+
+r = client.post("/api/v1/personas/manage/deploy/test", headers=HTA, json={"question": "q"})
+check("无 Key 试问 503 友好话术", r.status_code == 503 and "DEEPSEEK_API_KEY" not in r.json()["detail"], r.text[:100])
+_db.close()
+
+
 print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")
 if FAIL:
     print("失败项：", FAIL)
