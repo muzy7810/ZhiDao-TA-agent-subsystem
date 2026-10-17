@@ -5,6 +5,7 @@
         <span class="brand">智导</span>
         <router-link to="/admin/dashboard" class="nav-item">全局看板</router-link>
         <router-link to="/admin/faq-admin" class="nav-item">FAQ 管理</router-link>
+        <router-link v-if="auth.user?.role === 'ta'" to="/admin/personas" class="nav-item">人设卡</router-link>
         <router-link to="/admin/manage" class="nav-item">组管理</router-link>
       </div>
       <div class="right">

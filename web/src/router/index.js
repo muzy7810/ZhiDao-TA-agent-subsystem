@@ -25,6 +25,7 @@ const routes = [
     children: [
       { path: 'dashboard', component: () => import('../views/Dashboard.vue') },
       { path: 'faq-admin', component: () => import('../views/FaqAdmin.vue') },
+      { path: 'personas', component: () => import('../views/PersonaAdmin.vue'), meta: { roles: ['ta', 'teacher'] } },
       { path: 'manage', component: () => import('../views/Manage.vue') },
     ],
   },

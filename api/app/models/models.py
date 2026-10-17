@@ -101,6 +101,25 @@ class AgentPersona(TimestampMixin, Base):
     updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
+class AgentPersonaHistory(Base):
+    """人设卡版本历史：每次保存记录一个曾生效版本（v1 起完整连续），当前行 = 最新版。"""
+
+    __tablename__ = "agent_persona_history"
+    __table_args__ = (UniqueConstraint("persona_id", "version", name="uq_persona_version"),)
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    persona_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("agent_persona.id"), nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    role_name: Mapped[str] = mapped_column(String(50), nullable=False)
+    description: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    tools: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 # ---------------------------------------------------------------- 会话与消息
 
 
