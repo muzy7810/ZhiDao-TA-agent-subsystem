@@ -27,6 +27,7 @@ const routes = [
       { path: 'faq-admin', component: () => import('../views/FaqAdmin.vue') },
       { path: 'personas', component: () => import('../views/PersonaAdmin.vue'), meta: { roles: ['ta', 'teacher'] } },
       { path: 'manage', component: () => import('../views/Manage.vue') },
+      { path: 'stats', component: () => import('../views/AdminStats.vue'), meta: { roles: ['admin'] } },
     ],
   },
   { path: '/chat', component: () => import('../views/Chat.vue'), meta: { roles: ['student'] } },

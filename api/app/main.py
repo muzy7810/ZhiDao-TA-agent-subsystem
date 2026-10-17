@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import agents, auth, dashboard, faq, personas, plans, progress, sessions, teams
+from app.api import admin, agents, auth, dashboard, faq, personas, plans, progress, sessions, teams
 from app.config import settings
 
 app = FastAPI(title=settings.APP_NAME, version="0.1.0")
@@ -24,6 +24,7 @@ app.include_router(personas.router, prefix=settings.API_V1_PREFIX)
 app.include_router(faq.faq_router, prefix=settings.API_V1_PREFIX)
 app.include_router(dashboard.dashboard_router, prefix=settings.API_V1_PREFIX)
 app.include_router(progress.progress_router, prefix=settings.API_V1_PREFIX)
+app.include_router(admin.admin_router, prefix=settings.API_V1_PREFIX)
 
 
 @app.get("/health")
