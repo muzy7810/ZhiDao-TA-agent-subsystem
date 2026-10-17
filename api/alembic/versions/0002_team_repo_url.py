@@ -14,8 +14,13 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("team", sa.Column("repo_url", sa.String(length=500), nullable=True))
+    # 幂等：0001 按最新模型 create_all 建表，全新库上 repo_url 可能已存在
+    cols = [c["name"] for c in sa.inspect(op.get_bind()).get_columns("team")]
+    if "repo_url" not in cols:
+        op.add_column("team", sa.Column("repo_url", sa.String(length=500), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("team", "repo_url")
+    cols = [c["name"] for c in sa.inspect(op.get_bind()).get_columns("team")]
+    if "repo_url" in cols:
+        op.drop_column("team", "repo_url")

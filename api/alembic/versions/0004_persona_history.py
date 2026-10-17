@@ -18,6 +18,10 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # 幂等：0001 按最新模型 create_all 建表，全新库上本表可能已存在
+    insp = sa.inspect(op.get_bind())
+    if "agent_persona_history" in insp.get_table_names():
+        return
     # 与模型 BigIntPK 一致：SQLite 用 INTEGER 主键（rowid 自增），PG 用 BIGINT
     big_int_pk = sa.Integer().with_variant(sa.BigInteger(), "postgresql")
     op.create_table(
