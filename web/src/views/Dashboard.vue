@@ -1,6 +1,10 @@
 <template>
   <div v-loading="loading">
     <h3 class="page-title">{{ isTa ? '所带组跟进' : '全局进度看板' }}</h3>
+    <p class="health-guide" role="note">
+      颜色按最新快照的估算进度划分：绿色 ≥60%，黄色 20%–不足60%，红色 &lt;20%，灰色表示未采集。
+      估算进度仅作跟进参考，请结合任务书和里程碑判断。
+    </p>
     <el-alert
       v-if="!teams.length && !loading"
       type="info"
@@ -132,7 +136,8 @@ onMounted(async () => {
   statsLoading.value = true
   try {
     const { data } = await faqStats()
-    stats.value = data
+    // 助教响应没有热点数组；退出时角色先清空，视图切换仍需安全的空数组。
+    stats.value = { top: [], tags: [], ...data }
   } catch (e) {
     ElMessage.error(detail(e, 'FAQ 统计加载失败'))
   } finally {
@@ -143,6 +148,7 @@ onMounted(async () => {
 
 <style scoped>
 .page-title { margin: 4px 0 14px; }
+.health-guide { margin: 0 0 14px; color: #606266; font-size: 13px; line-height: 1.7; }
 .team-card { height: 100%; }
 .tc-head { display: flex; justify-content: space-between; align-items: center; }
 .tc-no { font-weight: 700; }

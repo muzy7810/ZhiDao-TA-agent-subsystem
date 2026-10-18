@@ -74,11 +74,12 @@
 
 <script setup>
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref } from 'vue'
 import { confirmFaq, createFaq, faqCandidates, patchFaq, searchFaq } from '../api/faq'
 import { detail } from '../api'
 
 const PRESET = ['部署', '进度', '选型', '联调', '环境', '测试', '需求', '其他']
+const setFaqPendingCount = inject('setFaqPendingCount', () => {})
 const tab = ref('candidates')
 const loading = ref(false)
 const saving = ref(false)
@@ -97,8 +98,10 @@ async function load() {
   try {
     const [cand, conf] = await Promise.all([faqCandidates(), searchFaq({})])
     candidates.value = cand.data
+    setFaqPendingCount(cand.data.length)
     confirmed.value = conf.data.filter((f) => f.status === 'confirmed' || f.status === 'disabled')
   } catch (e) {
+    setFaqPendingCount(null)
     ElMessage.error(detail(e, '加载失败'))
   } finally {
     loading.value = false
