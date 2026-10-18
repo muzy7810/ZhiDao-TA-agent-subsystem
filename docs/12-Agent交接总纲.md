@@ -15,7 +15,7 @@
 - 系统还能感知 Git 仓库进度：绑定组仓库 → 近 7 天特征提取 → 规则+LLM 融合判定进度 → 快照历史与趋势
 - 四个角色端：学生 / 助教 / 教师 / 管理员；前端 Vue3 + Element Plus，后端 FastAPI + SQLAlchemy + Alembic + PostgreSQL（开发可用 SQLite）
 
-**自动化保障**：`smoke_api.py`（92 项）+ `smoke_progress.py`（18 项）共 **110 项冒烟**，CI 对每个 PR / main push 自动跑 lint + 冒烟 + 前端构建。**CI 红 = 不许合并，没有例外。**
+**自动化保障**：`smoke_api.py`（143 项）+ `smoke_progress.py`（18 项）共 **161 项冒烟**（2026-10-18 复跑），CI 对每个 PR / main push 自动跑 lint + 冒烟 + 前端构建。**CI 红 = 不许合并，没有例外。**
 
 ## 2. 当前状态快照（截至 2026-10-18）
 
@@ -33,21 +33,21 @@
 | 教师任务书只读查看 + FAQ 角色分流 + 助教双指标卡 | #22 | `app/api/plans.py`、`web/src/views/Manage.vue` |
 | 学生报错话术用户化 + 四页骨架屏 + /progress 路由补全 | #23 | `web/src/views/*` |
 | **会诊模式**（多角色勾选分段作答+调度者汇总+历史还原） | #24 | `app/services/agent_runtime.py`、`web/src/views/Chat.vue` |
-| **人设卡管理 + 试问调试**（助教专属差异化，教师不可见） | #25 | `app/api/personas.py`、`web/src/views/PersonaAdmin.vue` |
+| **人设卡管理 + 试问调试**（导航仅助教显示；路由和后端也允许教师） | #25 | `app/api/personas.py`、`web/src/views/PersonaAdmin.vue` |
 | 交付文档三件套 + 登录页演示账号折叠 + .env.prod | #26 | `docs/09/10/11`、`web/src/views/Login.vue` |
 | 历史会话关键词检索（标题+消息内容，限本组） | #27 | `app/api/sessions.py`、`Chat.vue` |
 | 管理员 LLM 用量统计页 | #28 | `app/api/admin.py`、`web/src/views/AdminStats.vue` |
 | Docker Compose 生产部署实跑（修 5 个启动阻断问题） | #14 对应 PR | `docker-compose.yml`、`docs/09-部署手册.md` |
 
-**唯一剩余的大块（OPEN Issues，全部 P0 后端）**：
+**唯一剩余的大块（OPEN Issues，P0 后端与提醒全栈）**：
 
 | Issue | 内容 | 里程碑 | 负责人 |
 |---|---|---|---|
-| #10 | 风险规则引擎 + 风险列表接口 | docs/06 M1 | lingbojiang（待动工；超时预案见 docs/13） |
+| #10 | 风险规则引擎 + 风险列表接口 | docs/06 M1 | lingbojiang（待提交；用户确认暂时无法提交，不能据此认定未动工） |
 | #19 | 每日定时快照与风险扫描（APScheduler） | docs/06 M2 | 同上 |
 | #16 | 站内提醒（notification 表 + 全栈，**含前端页面**） | docs/06 M3 | 同上 |
 
-整体进度约 **85%**。任务书、白名单、验收标准全部在 [docs/06-风险与定时任务任务书.md](06-风险与定时任务任务书.md)，**数值与规则不得自行发挥**。
+交接时粗估整体进度约 **85%**，不是按工时或验收项权重计算的精确值。任务书、白名单、验收标准全部在 [docs/06-风险与定时任务任务书.md](06-风险与定时任务任务书.md)，**数值与规则不得自行发挥**。规格疑点与待审方案见 [docs/14-P0联调审核准备](14-P0联调审核准备.md)，后者不替代任务书。
 
 ## 3. 30 分钟开工路径
 
@@ -65,7 +65,7 @@ uvicorn app.main:app --reload --port 8000
 cd web && npm install && npm run dev   # http://localhost:5173
 ```
 
-4. **验证基线**：`teacher001 / Teacher@123` 登录看到全局看板 → `stu101 / Stu@1234` 发消息命中 FAQ 直答 → 控制台无未捕获报错。基线不通先修环境，不要带病开发。
+4. **验证基线**：`teacher001 / Teacher@123` 登录看到全局看板 → 通过 FAQ 管理页准备一条 confirmed 测试问答（种子不含 FAQ）→ `stu101 / Stu@1234` 重问命中 FAQ 直答 → 控制台无未捕获报错。基线不通先修环境，不要带病开发。
 5. **跑冒烟确认全绿**：`python api/scripts/smoke_api.py` + `python api/scripts/smoke_progress.py`
 6. **到 GitHub Issues 看三个 P0 的最新状态**，按 docs/13 的决策树决定动工方式。
 
@@ -104,7 +104,7 @@ cd web && npm install && npm run dev   # http://localhost:5173
 | teacher001 | Teacher@123 | 教师 |
 | admin | Admin@123456 | 管理员（首登强制改密） |
 
-学生首登强制改密。登录页演示账号已做折叠展示（#26）。
+Excel 导入的新学生首登强制改密，种子演示学生不强制；管理员首登强制改密。登录页演示账号已做折叠展示（#26）。
 
 ## 5. 工程铁律（违反 = 事故）
 
@@ -136,8 +136,8 @@ api/app/
   services/     agent_runtime router faq_matcher plan_generator llm_gateway team_import
                 progress/ (analyzer.py 等)
   models/models.py   # 全部表定义；RiskRecord 已建好（risk 模块直接用，勿加列）
-  alembic/versions/  # 0001 create_all → 0002 …；新迁移从下一个编号起
-  scripts/      smoke_api.py(92) smoke_progress.py(18)；新模块冒烟照此风格
+  alembic/versions/  # 当前链 0001 → 0002 → 0004；通知预留 0003，须接在 0004 后
+  scripts/      smoke_api.py(143) smoke_progress.py(18)；新模块冒烟照此风格
 web/src/
   views/        Login Chat TeamView PlanView Progress FaqView FaqAdmin PersonaAdmin
                 Dashboard Manage AdminStats
@@ -151,7 +151,7 @@ web/src/
 | 层 | 命令/方式 | 门槛 |
 |---|---|---|
 | 静态检查 | `ruff check api/app api/scripts` | 0 error |
-| 后端冒烟 | `python api/scripts/smoke_api.py` + `smoke_progress.py` | 110 项全绿 |
+| 后端冒烟 | `python api/scripts/smoke_api.py` + `smoke_progress.py` | 161 项全绿（143 + 18） |
 | 新模块冒烟 | 照 `smoke_progress.py` 风格写 `smoke_risks.py` 等（≥12 项） | 全绿，进 CI |
 | 前端构建 | `cd web && npm run build` | 通过 |
 | 真机走查 | dev 或 compose 起服务，四角色账号各过一遍主流程 | 控制台无未捕获错误、无技术性报错文案外漏 |
@@ -174,6 +174,7 @@ web/src/
 | docs/11 功能对照表 | 规划书逐条对照 | 交付物 |
 | **docs/12 本文** | **Agent 交接总纲** | 起点 |
 | **docs/13 剩余任务与优化规划** | **你接下来的活** | 现行规划基线 |
+| docs/14 P0联调审核准备 | 规格疑点、前端边界和联调验收场景 | 待审方案，不改变 docs/06 |
 
 ## 10. 协作接口（你与 lingbojiang）
 
