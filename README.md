@@ -1,26 +1,39 @@
 # 智导 · 多智能体智能助教子系统
 
 > 《人工智能原理》上机教学课题 Z-03 · 给每个课题组配一个全天候在线、八种专业视角的虚拟研发团队
-> 当前版本 **v0.4.0-dev**（main 已含 PR #22–#28，收尾后打 tag v0.4.0）· 4 个角色端 · 161 项自动化冒烟全绿（143 + 18）
+> 当前开发阶段 **v0.4.0-dev** · 学生 / 助教 / 教师 / 管理员四类角色
+>
+> 本文于 2026-10-19 按 main 源码核对。现有文档记录 2026-10-18 的冒烟基线为 161 项（143 + 18）；本次文档更新未重新执行测试。开发阶段编号不等于 API/package 版本，后者当前仍为 0.1.0。
 
 ## 功能全景（截至 v0.4.0-dev）
 
 | 模块 | 能力 |
 |---|---|
-| 🤖 多智能体问答 | 调度者自动路由（关键词词典 → LLM 分类 → 多轮保持），8 种专业角色人设卡，SSE 流式输出，定向咨询 |
-| ❓ FAQ 共性闭环 | 提问先查题库命中直答（零 LLM 消耗）→ 未命中自动沉淀候选 → 助教审核入库 → 全组复用 |
+| 🤖 多智能体问答 | 调度者路由（指定角色 → 关键词词典 → 短追问保持 → LLM 分类 → 上轮角色/默认角色兜底），8 种专业角色人设卡，SSE 流式输出，定向咨询 |
+| ❓ FAQ 共性闭环 | 普通问答先用字符 bigram Jaccard 匹配已审核题库，命中直答（本次直答不调用 LLM）→ 未命中自动沉淀候选 → 助教审核入库 → 全组复用 |
 | 👥 课题组管理 | Excel 批量建组（自动建号、首登强制改密、技能标签）、成员管理 |
 | 📋 任务书与规划 | 组长录入任务书（多版本可回看）→ AI 生成研究规划（里程碑/任务/建议角色/周期）→ 看板任务管理 |
-| 📈 进度感知 | Git 仓库绑定（组内共享）、近 7 天特征提取、规则+LLM 融合进度判定、快照历史与趋势 |
-| 👨‍🏫 教师端 | 全局进度看板（红黄绿）、FAQ 热点统计、Excel 建组 |
-| 🧑‍🏫 助教端 | 所带组跟进、FAQ 候选审核与维护、人设卡管理 + 试问调试、建组 |
+| 📈 进度感知 | Git 仓库绑定（组内共享）、手动刷新近 7 天特征、规则+LLM 融合进度估计、快照历史与趋势；无 Key/LLM 不可用时降级为规则 |
+| 👨‍🏫 教师端 | 全局进度看板（红黄绿及估算口径图例）、FAQ 热点统计、FAQ 审核及待审导航徽标、Excel 建组 |
+| 🧑‍🏫 助教端 | 所带组跟进、FAQ 候选审核与维护及待审导航徽标、人设卡版本管理 + 试问调试、建组 |
 | 💬 会诊模式 | 勾选多个角色分段作答 + 调度者汇总，历史会话完整还原 |
 | 🔍 会话检索 | 历史会话按标题 / 消息内容关键词检索（限本组） |
-| 📊 用量统计 | 管理员查看 LLM 调用用量统计（管理员端首块） |
+| 📊 用量统计 | 管理员查看按问答消息口径聚合的调用/Token、用户规模与表行数；不等同于供应商全量账单 |
 
-开发中：风险预警（滞后/失活/测试缺失）、每日定时快照、站内提醒（P0 三件套，Issues #10/#19/#16）→ 接手与规划见 **docs/12 / docs/13**。
+尚未合入 main：风险预警（滞后/失活/测试缺失）、每日定时快照、站内提醒（Issues #10/#19/#16）。当前源码未注册风险/通知 API，也没有定时调度服务；预留数据模型不代表功能已完成。其他分支或本地协作进度不能由 main 推断，接手与规划见 **docs/12 / docs/13**。
+
+### 使用边界
+
+- 八个专业角色为产品、项目管理、前端、后端、算法、测试、UI、部署运维，另有调度者人设；通过角色提示词、路由与会诊编排提供建议，不自动执行代码修改或部署。
+- FAQ 当前采用字符相似度匹配，不是向量检索/RAG；embedding 语义路由尚未实现。普通问答与会诊是不同链路，不将普通问答的 FAQ 命中行为推及全部请求。
+- 会话与检索以课题组为访问边界，支持同组共享历史；不是每个学生独占的私密聊天。
+- Git 进度感知面向可公开访问的仓库，本地测试可用 `file://`；没有私有仓库凭据接入。进度百分比为特征与任务状态估计，不是实际完成率的客观测量。
+- 人设管理导航仅助教显示，但当前路由和后端接口也允许教师访问；用量统计页仅管理员可见。
 
 ## 快速启动
+
+Docker 路径需要 Docker Compose；免 Docker 开发建议 Python 3.11、Node.js 20（与 CI 一致）。进度感知另需服务端安装 Git 可执行文件；当前 API Dockerfile 未显式安装 Git，运行该功能前需自行确认容器环境。
+
 
 ```bash
 # 1. 配置密钥（Key 不进 Git）
@@ -34,30 +47,75 @@ docker compose up -d --build
 #    API 文档 http://localhost:8000/docs
 ```
 
-本地开发（免 Docker / 免 PostgreSQL，详见 [docs/04-环境说明](docs/04-环境说明.md)）：
+本地开发（免 Docker / 免 PostgreSQL，以下为 Windows CMD，详见 [docs/04-环境说明](docs/04-环境说明.md)）：
 
-```bash
-cd api && pip install -r requirements.txt
+Docker Compose 从根目录 `.env` 注入配置；本地 Python 进程自动加载的是 `api/.env`。免 Docker 时将根目录模板复制为 `api/.env` 并填写密钥，或在启动进程中显式设置环境变量。SQLite 目录需预先创建。
+
+```bat
+cd api
+pip install -r requirements.txt
+if not exist dev_data mkdir dev_data
 set DATABASE_URL=sqlite:///./dev_data/dev.db
 alembic upgrade head && python -m app.seeds.seed
 uvicorn app.main:app --reload --port 8000
-
-cd web && npm install && npm run dev   # http://localhost:5173
 ```
+
+另开一个终端，从仓库根目录启动前端：
+
+```bash
+cd web
+npm ci
+npm run dev
+```
+
+开发前端地址为 `http://localhost:5173`。
+
+### 配置说明
+
+- `DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL`：问答、规划与进度分析使用的模型服务。
+- `SECRET_KEY`：JWT 签名密钥，部署时替换示例值；`CORS_ORIGINS` 按前端地址配置。
+- Compose 的数据库账号、映射端口由根目录环境文件配置；本地 SQLite 通过 `DATABASE_URL` 指定。
+- 无 LLM Key 仍可运行无需模型的管理操作与冒烟测试；AI 对话/规划不可视为可用，进度分析可回退规则层。
 
 ## 演示账号
 
-| 账号 | 密码 | 角色 |
-|---|---|---|
-| stu101 | Stu@1234 | 学生（第1组组长） |
-| ta001 | Ta@123456 | 助教（带 G01/G02） |
-| teacher001 | Teacher@123 | 教师 |
+种子数据包含 `stu101`（第 1 组组长）、`ta001`（带 G01/G02）、`teacher001` 和 `admin`，用于本地演示。初始化逻辑见 `api/app/seeds/seed.py`；登录信息请在受控本地环境查阅，不在 README 重复列出密码。
 
-> Excel 导入的新学生首登强制改密；种子演示学生无需改密。管理员 admin / Admin@123456 首登强制改密。
+Excel 导入的新学生首登强制改密；种子演示学生不强制改密，种子管理员首登强制改密。种子初始化按账号存在性跳过，不能据此推断已部署实例的当前密码。正式部署前应处理演示账号与默认凭据，参见 [部署手册](docs/09-部署手册.md)。
 
-## 技术架构（一句话）
+## 技术架构
 
-前端 Vue3 + Element Plus；后端 FastAPI + SQLAlchemy + Alembic + PostgreSQL（开发可用 SQLite）；LLM 走 DeepSeek（OpenAI 兼容，密钥仅经环境变量注入）；问答链路为「FAQ 题库比对 → 调度者路由（L1 词典/L3 LLM/多轮保持）→ 角色人设卡 + 流式生成 → 落库与沉淀」。
+前端 Vue3 + Element Plus；后端 FastAPI + SQLAlchemy + Alembic + PostgreSQL（开发可用 SQLite）；LLM 走 DeepSeek（OpenAI 兼容，密钥仅经环境变量注入）；问答链路为「FAQ 题库比对 → 调度者路由（指定角色/L1 词典/短追问保持/L3 LLM/兜底）→ 角色人设卡 + 流式生成 → 落库与沉淀」。
+
+### 源码入口
+
+| 路径 | 内容 |
+|---|---|
+| `api/app/api/` | 登录、课题组、任务书/规划、问答、FAQ、人设、看板、进度与用量接口 |
+| `api/app/services/agent_runtime.py`、`router.py` | SSE 问答、会诊与角色路由 |
+| `api/app/services/faq_matcher.py` | FAQ 匹配与候选沉淀 |
+| `api/app/services/progress/analyzer.py` | Git 特征提取与进度估计 |
+| `api/app/models/`、`api/alembic/` | 数据模型与迁移 |
+| `web/src/views/`、`web/src/router/` | 四类角色页面与路由权限 |
+
+## 构建与验证
+
+从仓库根目录执行后端检查（先安装 `api/requirements.txt` 与 ruff）：
+
+```bash
+ruff check api/app api/scripts
+python api/scripts/smoke_api.py
+python api/scripts/smoke_progress.py
+```
+
+前端在 `web` 目录执行：
+
+```bash
+npm ci
+npm run build
+```
+
+CI 使用 Python 3.11 / Node.js 20，运行后端 lint、两组 SQLite 冒烟和前端构建。冒烟不要求 PostgreSQL 或真实 LLM Key，不能替代真实 AI 服务、生产 Compose 或真机交互验收。历史部署与演示记录见 docs/09、docs/10；以对应提交和环境为准。
 
 ## 团队协作（新成员从这里开始）
 
@@ -84,4 +142,4 @@ cd web && npm install && npm run dev   # http://localhost:5173
 | [docs/13-剩余任务与优化规划](docs/13-剩余任务与优化规划.md) | **现行规划基线**（剩余任务/优先级/收尾清单） |
 | [docs/14-P0联调审核准备](docs/14-P0联调审核准备.md) | 等待期分工、规格疑点与联调验收场景（待审，不替代 docs/06） |
 
-CI：每个 PR 自动跑后端 lint + 161 项冒烟（143 + 18）+ 前端构建，绿了才允许合并。
+协作采用文档分支 → PR → 检查与审核 → squash 合入 main；CI 通过作为合并前提。测试数量是历史基线，不视为本次更新的实跑结果。
