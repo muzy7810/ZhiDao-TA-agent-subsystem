@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { homeFor } from '../roleAccess'
+export { homeFor } from '../roleAccess'
 
 const currentUser = () => {
   try {
@@ -8,8 +10,6 @@ const currentUser = () => {
   }
 }
 
-export const homeFor = (role) =>
-  role === 'student' ? '/chat' : role ? '/admin/dashboard' : '/login'
 
 const routes = [
   {
@@ -21,13 +21,18 @@ const routes = [
     path: '/admin',
     component: () => import('../layouts/AdminLayout.vue'),
     meta: { roles: ['teacher', 'ta', 'admin'] },
-    redirect: '/admin/dashboard',
+    redirect: () => homeFor(currentUser()?.role),
     children: [
-      { path: 'dashboard', component: () => import('../views/Dashboard.vue') },
-      { path: 'faq-admin', component: () => import('../views/FaqAdmin.vue') },
-      { path: 'personas', component: () => import('../views/PersonaAdmin.vue'), meta: { roles: ['ta', 'teacher'] } },
-      { path: 'manage', component: () => import('../views/Manage.vue') },
+      { path: 'dashboard', component: () => import('../views/Dashboard.vue'), meta: { roles: ['teacher'] } },
+      { path: 'my-teams', component: () => import('../views/Dashboard.vue'), meta: { roles: ['ta'] } },
+      { path: 'teams/:teamId', component: () => import('../views/TeachingDetail.vue'), meta: { roles: ['teacher', 'ta'] } },
+      { path: 'faq-stats', component: () => import('../views/FaqStats.vue'), meta: { roles: ['teacher'] } },
+      { path: 'faq-admin', component: () => import('../views/FaqAdmin.vue'), meta: { roles: ['ta'] } },
+      { path: 'personas', component: () => import('../views/PersonaAdmin.vue'), meta: { roles: ['ta'] } },
+      { path: 'manage', component: () => import('../views/Manage.vue'), meta: { roles: ['teacher'] } },
       { path: 'stats', component: () => import('../views/AdminStats.vue'), meta: { roles: ['admin'] } },
+      { path: 'logs', component: () => import('../views/AdminLogs.vue'), meta: { roles: ['admin'] } },
+      { path: 'users/import', component: () => import('../views/AccountImport.vue'), meta: { roles: ['admin'] } },
       { path: 'users', component: () => import('../views/AdminUsers.vue'), meta: { roles: ['admin'] } },
     ],
   },
@@ -35,6 +40,7 @@ const routes = [
   { path: '/team', component: () => import('../views/TeamView.vue'), meta: { roles: ['student'] } },
   { path: '/plan', component: () => import('../views/PlanView.vue'), meta: { roles: ['student'] } },
   { path: '/progress', component: () => import('../views/Progress.vue'), meta: { roles: ['student'] } },
+  { path: '/:pathMatch(.*)*', redirect: () => homeFor(currentUser()?.role) },
   { path: '/faq', component: () => import('../views/FaqView.vue'), meta: { roles: ['student'] } },
 ]
 

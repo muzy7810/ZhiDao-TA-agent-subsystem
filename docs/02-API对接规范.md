@@ -155,3 +155,12 @@ SSE 新增 `notice` 事件，形如 `{"roles":["backend","frontend"],"mismatch":
 - `GET /progress/{team_id}/model`、`POST /progress/{team_id}/model/test`：本组模型状态和固定文字连通测试，不传项目资料。
 - 旧`POST /progress/{team_id}/repo`保留迁移提示，返回400；ZIP上传次数不计作Git提交数。
 - 非学生修改403，跨组404，超大ZIP413；损坏文件400。规则估计不等于功能验收。
+
+
+## 2026-10-23 职责契约更新
+
+以docs/17为当前权限基线：`GET /dashboard/teams`及`GET /dashboard/teams/{team_id}`限教师（全组）与助教（所带组）；详情只读任务书、规划及最近30份快照，不含会话正文和源码存储位置。教师独占教学编组列表、模板及导入；管理员不得访问教学过程资料。
+
+FAQ统计面向教师/助教，候选审核/入库维护仅助教，候选范围为全局及所带组。人设管理/试问仅助教，公开角色简介保持原契约。
+
+管理员`GET /admin/users/import-template`下载账号模板；`POST /admin/users/import`接收2MB内xlsx，最多500行，列为账号/姓名/角色/初始密码，整批验证且只创建新账号，不修改编组。错误400、并发冲突409。`GET /admin/logs`增加action与user_id过滤。模型配置摘要与固定连通探测迁至`GET /admin/model`、`POST /admin/model/test`，学生不再操作模型配置探测。

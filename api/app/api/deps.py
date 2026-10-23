@@ -57,3 +57,16 @@ def get_student_team(db: Session, user: User) -> Team:
     if team is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "课题组不存在")
     return team
+
+
+def get_teaching_team(db: Session, user: User, team_id: int) -> Team:
+    """教学只读资源：教师全量，助教只看所带组；其他角色403，跨组404。"""
+    if user.role not in {"teacher", "ta"}:
+        raise HTTPException(403, "教学资料仅面向教师与所带组助教")
+    query = db.query(Team).filter(Team.id == team_id)
+    if user.role == "ta":
+        query = query.filter(Team.ta_id == user.id)
+    team = query.first()
+    if team is None:
+        raise HTTPException(404, "课题组不存在")
+    return team

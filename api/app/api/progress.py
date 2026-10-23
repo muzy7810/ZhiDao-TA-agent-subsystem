@@ -20,7 +20,7 @@ from app.models import (
     User,
 )
 from app.schemas.progress import ScheduleIn
-from app.services.llm_gateway import LLMError, chat_once
+from app.services.llm_gateway import chat_once
 from app.services.progress.evaluation import schedule_status
 from app.services.progress.job import analyze_and_snapshot, archive_out
 from app.services.progress.source import MAX_UPLOAD, analyze_zip
@@ -72,27 +72,6 @@ def save_schedule(team_id: int, body: ScheduleIn, user: User = Depends(get_curre
     team.project_start_date, team.project_total_days = body.start_date, body.total_days
     db.commit()
     return schedule_status(body.start_date, body.total_days, datetime.now(timezone.utc))
-
-
-@progress_router.get("/{team_id}/model")
-def model_status(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _member_team(db, user, team_id)
-    return {"local": settings.LLM_LOCAL, "model": settings.DEEPSEEK_MODEL,
-            "configured": settings.LLM_LOCAL or bool(settings.DEEPSEEK_API_KEY),
-            "timeout_seconds": settings.LLM_TIMEOUT}
-
-
-@progress_router.post("/{team_id}/model/test")
-async def test_model(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _member_team(db, user, team_id)
-    try:
-        text, _ = await chat_once([{"role": "user", "content": '只返回JSON：{"ok":true}'}], temperature=0, max_tokens=32)
-        # Only a fixed synthetic message is sent; project data is not included in this probe.
-        if not text.strip():
-            raise LLMError("模型返回空内容")
-        return {"ok": True, "model": settings.DEEPSEEK_MODEL, "detail": "模型已响应；评估时仍需通过结构化校验"}
-    except (LLMError, ValueError, TypeError, KeyError):
-        raise HTTPException(400, "AI 服务暂时不可用，本次仍可使用规则评估；若持续失败请联系管理员")
 
 
 @progress_router.post("/{team_id}/archives", status_code=201)

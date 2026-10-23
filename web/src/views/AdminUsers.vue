@@ -4,8 +4,8 @@
     <p>
       创建账号、调整姓名与角色、停启用及重置密码。停用保留历史记录，新建和重置后首次登录需改密。
     </p>
-    <el-tabs v-model="tab" @tab-change="search">
-      <el-tab-pane label="账号" name="users">
+
+
         <div class="toolbar">
           <el-input v-model="q" placeholder="搜索账号 / 姓名" clearable @keyup.enter="search" />
           <el-select v-model="role" placeholder="全部角色" clearable @change="search">
@@ -13,7 +13,7 @@
           </el-select>
           <el-button @click="search">查询</el-button>
           <el-button type="primary" @click="edit()">创建账号</el-button>
-          <router-link to="/admin/manage">Excel 批量建组与账号导入</router-link>
+          <router-link to="/admin/users/import">批量导入账号</router-link>
         </div>
         <el-table :data="items">
           <el-table-column prop="username" label="账号" min-width="130" />
@@ -40,16 +40,7 @@
             </template></el-table-column
           >
         </el-table>
-      </el-tab-pane>
-      <el-tab-pane label="操作记录" name="logs">
-        <el-table :data="items">
-          <el-table-column prop="created_at" label="时间" min-width="170" />
-          <el-table-column prop="user_id" label="操作人ID" width="100" />
-          <el-table-column prop="action" label="操作" min-width="160" />
-          <el-table-column prop="target" label="对象" min-width="130" />
-        </el-table>
-      </el-tab-pane>
-    </el-tabs>
+
     <el-pagination
       v-model:current-page="page"
       :total="total"
@@ -128,8 +119,7 @@ import { api, detail } from '../api'
 import { useAuthStore } from '../stores/auth'
 const auth = useAuthStore()
 const roles = { student: '学生', ta: '助教', teacher: '教师', admin: '管理员' }
-const tab = ref('users'),
-  q = ref(''),
+const q = ref(''),
   role = ref(''),
   page = ref(1),
   total = ref(0),
@@ -155,9 +145,7 @@ function openReset(row) {
 async function load() {
   loading.value = true
   try {
-    const { data } = await (tab.value === 'users'
-      ? workflows.users({ q: q.value, role: role.value, page: page.value })
-      : workflows.logs(page.value))
+    const { data } = await workflows.users({ q: q.value, role: role.value, page: page.value })
     items.value = data.items
     total.value = data.total
   } catch (e) {

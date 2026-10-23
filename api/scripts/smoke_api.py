@@ -204,9 +204,9 @@ _db.close()
 
 check("学生调导入接口 403", client.post(
     "/api/v1/teams/import", headers=H, files=files_again).status_code == 403)
-check("管理员可读组列表", client.get("/api/v1/teams", headers=Hadm).status_code == 200)
-check("管理员可批量导入账号和课题组", client.post(
-    "/api/v1/teams/import", headers=Hadm, files=files_again).status_code == 200)
+check("管理员不访问教学组列表", client.get("/api/v1/teams", headers=Hadm).status_code == 403)
+check("管理员不执行教学编组导入", client.post(
+    "/api/v1/teams/import", headers=Hadm, files=files_again).status_code == 403)
 
 
 print("\n[5] 任务书与研究规划")
@@ -516,14 +516,14 @@ check("教师不带 team_id 400", r.status_code == 400)
 r = client.get("/api/v1/taskbooks?team_id=99999", headers=HTCH)
 check("教师查不存在组 404", r.status_code == 404)
 r = client.get(f"/api/v1/taskbooks?team_id={g01_id}", headers=HTA)
-check("助教查任务书 403", r.status_code == 403)
+check("助教查看所带组任务书 200", r.status_code == 200)
 r = client.get(f"/api/v1/taskbooks?team_id={g02_id}", headers=H)
 check("学生带 team_id 仍只返回本组", r.status_code == 200
       and all(tb["version"] >= 1 for tb in r.json()["items"]))
 r = client.get("/api/v1/taskbooks", headers=Hadm)
-check("管理员不带 team_id 400", r.status_code == 400)
+check("管理员不访问教学任务书 403", r.status_code == 403)
 r = client.get(f"/api/v1/taskbooks?team_id={g01_id}", headers=Hadm)
-check("管理员只读查看 200", r.status_code == 200 and len(r.json()["items"]) == 2)
+check("管理员指定组仍无教学权限", r.status_code == 403)
 
 
 print("\n[10] 会诊模式（多角色分段 + 调度者汇总）")
@@ -649,8 +649,8 @@ check("试问使用草稿 prompt", _captured["system"] == "草稿版提示词-XY
 check("试问不落库", _db.query(_CM).count() == _cnt_before)
 r = client.post("/api/v1/personas/manage/deploy/test", headers=HTA, json={"question": "q"})
 check("试问缺省用已存 prompt", _captured["system"] == "你是部署工程师（v3 草稿）。")
-check("教师试问 200", client.post(
-    "/api/v1/personas/manage/deploy/test", headers=HTCH, json={"question": "q"}).status_code == 200)
+check("教师不维护人设", client.post(
+    "/api/v1/personas/manage/deploy/test", headers=HTCH, json={"question": "q"}).status_code == 403)
 _pers.chat_once = _orig_persona_chat
 
 r = client.post("/api/v1/personas/manage/deploy/test", headers=HTA, json={"question": "q"})

@@ -1,9 +1,10 @@
 """管理员端统计：LLM 用量按日聚合、存储概况、用户规模（管理员端首块）。"""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
+from app.config import settings
 from app.database import get_db
 from app.models import (
     AgentPersona,
@@ -23,6 +24,7 @@ from app.models import (
     TeamMember,
     User,
 )
+from app.services.llm_gateway import LLMError, chat_once
 
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -93,3 +95,22 @@ def admin_stats(
 
     storage = [{"table": name, "rows": db.query(model).count()} for name, model in _STORAGE_TABLES]
     return {"llm_daily": llm_daily, "llm_total": llm_total, "users": users, "storage": storage}
+
+
+@admin_router.get("/model")
+def model_status(user: User = Depends(require_roles("admin"))):
+    return {"local": settings.LLM_LOCAL, "model": settings.DEEPSEEK_MODEL,
+            "configured": settings.LLM_LOCAL or bool(settings.DEEPSEEK_API_KEY),
+            "timeout_seconds": settings.LLM_TIMEOUT}
+
+
+@admin_router.post("/model/test")
+async def test_model(user: User = Depends(require_roles("admin"))):
+    try:
+        text, _ = await chat_once([{"role": "user", "content": '只返回JSON：{"ok":true}'}], temperature=0, max_tokens=32)
+        # Only a fixed synthetic message is sent; project data is not included in this probe.
+        if not text.strip():
+            raise LLMError("模型返回空内容")
+        return {"ok": True, "model": settings.DEEPSEEK_MODEL, "detail": "模型已响应；评估时仍需通过结构化校验"}
+    except (LLMError, ValueError, TypeError, KeyError):
+        raise HTTPException(400, "AI 服务暂时不可用，本次仍可使用规则评估；若持续失败请联系管理员")

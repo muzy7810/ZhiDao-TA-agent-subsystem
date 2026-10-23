@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_student_team
+from app.api.deps import get_current_user, get_student_team, get_teaching_team
 from app.database import get_db
 from app.models import PlanTask, ResearchPlan, TaskBook, Team, TeamMember, User
 from app.schemas.plans import PlanGenerateIn, PlanTaskIn, PlanTaskPatch, TaskBookIn
@@ -156,12 +156,10 @@ def list_task_books(
     db: Session = Depends(get_db),
 ):
     """学生：本组任务书全部版本（组员可回看）；教师/管理员：?team_id= 指定组只读查看。"""
-    if user.role in ("teacher", "admin"):
+    if user.role in ("teacher", "ta"):
         if team_id is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "请先选择课题组（?team_id=）")
-        team = db.get(Team, team_id)
-        if team is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "课题组不存在")
+        team = get_teaching_team(db, user, team_id)
         rows = (
             db.query(TaskBook)
             .filter(TaskBook.team_id == team.id)
@@ -169,8 +167,8 @@ def list_task_books(
             .all()
         )
         return {"team_no": team.team_no, "name": team.name, "is_leader": False, "items": [_taskbook_out(tb) for tb in rows]}
-    if user.role == "ta":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "任务书查看面向教师账号")
+    if user.role == "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "管理员不访问教学资料")
 
     team = get_student_team(db, user)
     member = _member(db, user)
