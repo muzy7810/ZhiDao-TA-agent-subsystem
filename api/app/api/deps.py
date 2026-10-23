@@ -1,5 +1,5 @@
 """JWT 认证与 RBAC 依赖注入。"""
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
@@ -24,6 +25,10 @@ def get_current_user(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "账号不存在")
     if user.status != "active":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "账号已被停用")
+    if payload.get("ver", 0) != user.auth_version:
+        raise HTTPException(401, "账号凭证已更新，请重新登录")
+    if user.must_change_password and request.url.path != "/api/v1/auth/change-password":
+        raise HTTPException(403, "请先修改初始或重置密码")
     return user
 
 

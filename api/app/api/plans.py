@@ -2,7 +2,7 @@
 import datetime
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -268,9 +268,13 @@ def create_task(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """手动创建任务（全组可用；无规划时自动建空规划承接）。"""
+    """组长直接创建；组员提交申请，审批通过后才创建。"""
     team = get_student_team(db, user)
     plan = _current_plan(db, team.id)
+    if not _member(db, user).is_leader:
+        from app.api.task_requests import propose
+        return propose(db, user, team, "create", {"plan_id": plan.id if plan else None,
+                                                "task": body.model_dump(mode="json")})
     if plan is None:
         plan = ResearchPlan(
             team_id=team.id,
@@ -313,10 +317,11 @@ def patch_task(
     """更新任务字段/状态（全组可用）。"""
     team = get_student_team(db, user)
     task = _team_task_or_404(db, team.id, task_id)
-    for field in ("milestone", "title", "description", "role_tag", "status", "due_date"):
-        value = getattr(body, field)
-        if value is not None:
-            setattr(task, field, value)
+    fields = body.model_dump(exclude_unset=True)
+    for field, value in fields.items():
+        if value is None and field not in ("role_tag", "due_date"):
+            raise HTTPException(400, "该字段不能清空")
+        setattr(task, field, value)
     db.commit()
     db.refresh(task)
     return _task_out(task)
@@ -328,9 +333,23 @@ def delete_task(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """删除任务（全组可用）。"""
+    """组长直接删除；组员提交申请，审核前保留任务。"""
     team = get_student_team(db, user)
     task = _team_task_or_404(db, team.id, task_id)
+    if not _member(db, user).is_leader:
+        from app.api.task_requests import propose, snapshot
+        return propose(db, user, team, "delete", {"tasks": [snapshot(task)]})
     db.delete(task)
     db.commit()
     return {"ok": True}
+
+
+@taskbooks_router.post("/import")
+def import_task_book(file: UploadFile, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.services.document_import import MAX_BYTES, extract
+    get_student_team(db, user)
+    _leader_only(db, user)
+    data = file.file.read(MAX_BYTES + 1)
+    if not data or len(data) > MAX_BYTES:
+        raise HTTPException(400, "文件为空或超过 10 MB")
+    return extract(file.filename, data)

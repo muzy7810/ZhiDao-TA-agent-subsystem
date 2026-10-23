@@ -32,7 +32,10 @@
             v-for="s in sessions"
             :key="s.id"
             class="session-item"
-            :class="{ active: s.id === currentSessionId, archived: s.status === 'archived' }"
+            :class="{
+              active: s.id === currentSessionId,
+              archived: s.status === 'archived',
+            }"
             @click="openSession(s.id)"
           >
             <div class="s-title">{{ s.title }}</div>
@@ -48,7 +51,11 @@
               </el-button>
             </div>
           </div>
-          <el-empty v-if="!sessions.length" :description="searchKw ? '无匹配会话' : '暂无会话'" :image-size="60" />
+          <el-empty
+            v-if="!sessions.length"
+            :description="searchKw ? '无匹配会话' : '暂无会话'"
+            :image-size="60"
+          />
         </template>
       </div>
       <div class="side-footer">
@@ -61,16 +68,10 @@
     <el-main class="main">
       <!-- 9 角色快捷入口 -->
       <div class="persona-bar">
-        <el-button
-          size="small"
-          round
-          :type="consultMode ? 'primary' : ''"
-          :plain="!consultMode"
-          class="consult-toggle"
-          @click="toggleConsult"
+        <el-button :type="!consultPicked.length ? 'primary' : ''" @click="consultPicked = []"
+          >自动分配</el-button
         >
-          会诊模式
-        </el-button>
+        <span class="consult-hint">可选 1–4 个角色；留空由调度者判断</span>
         <div
           v-for="p in personas"
           :key="p.role_code"
@@ -79,23 +80,35 @@
           :title="`${p.role_name}：${p.description}`"
           @click="pickRole(p)"
         >
-          <div class="avatar" :style="{ background: roleColor(p.role_code) }">{{ roleEmoji(p.role_code) }}</div>
+          <div class="avatar" :style="{ background: roleColor(p.role_code) }">
+            {{ roleEmoji(p.role_code) }}
+          </div>
           <div class="p-name">{{ p.role_name }}</div>
         </div>
       </div>
 
+      <el-alert v-if="dispatchNotice" :title="dispatchNotice" type="info" :closable="false" />
       <!-- 消息区 -->
       <div class="messages" ref="msgBox">
         <div v-if="pageLoading || msgLoading" class="msg-skeleton">
           <el-skeleton :rows="2" animated style="width: 55%; margin-bottom: 20px" />
-          <el-skeleton :rows="4" animated style="width: 55%; margin-bottom: 20px; margin-left: auto" />
+          <el-skeleton
+            :rows="4"
+            animated
+            style="width: 55%; margin-bottom: 20px; margin-left: auto"
+          />
           <el-skeleton :rows="2" animated style="width: 55%" />
         </div>
         <el-empty
           v-else-if="!messages.length"
           description="向你的虚拟研发团队提问，调度者会自动路由到合适角色"
         />
-        <div v-for="(m, i) in messages" :key="i" class="msg-row" :class="m.sender === 'user' ? 'right' : 'left'">
+        <div
+          v-for="(m, i) in messages"
+          :key="i"
+          class="msg-row"
+          :class="m.sender === 'user' ? 'right' : 'left'"
+        >
           <div class="bubble" :class="m.sender">
             <div v-if="m.sender === 'agent'" class="route-tag">
               <el-tag size="small" :type="forcedType(m)">{{ m.role_name || roleLabel(m) }}</el-tag>
@@ -110,7 +123,7 @@
 
       <!-- 输入区 -->
       <div class="input-bar">
-        <div v-if="consultMode && consultPicked.length" class="consult-tags">
+        <div v-if="consultPicked.length" class="consult-tags">
           <el-tag
             v-for="p in consultPicked"
             :key="p.role_code"
@@ -120,22 +133,15 @@
           >
             {{ p.role_name }}
           </el-tag>
-          <span class="consult-hint">已选 {{ consultPicked.length }}/4（至少 2 个），调度者将自动汇总</span>
+          <span class="consult-hint"
+            >已选 {{ consultPicked.length }}/4，多个角色时调度者会汇总</span
+          >
         </div>
-        <el-tag
-          v-if="forcedRole && !consultMode"
-          closable
-          type="warning"
-          style="margin-bottom: 6px"
-          @close="forcedRole = null"
-        >
-          定向咨询：{{ forcedRole.role_name }}
-        </el-tag>
         <el-input
           v-model="input"
           type="textarea"
           :autosize="{ minRows: 2, maxRows: 6 }"
-          :placeholder="consultMode ? '描述问题，勾选的角色将逐一作答，调度者汇总' : '输入问题，Enter 发送 / Shift+Enter 换行'"
+          placeholder="输入问题，Enter 发送 / Shift+Enter 换行"
           :disabled="sending"
           @keydown.enter.exact.prevent="send"
         />
@@ -146,7 +152,7 @@
           :disabled="!input.trim()"
           @click="send"
         >
-          {{ consultMode ? '发起会诊' : '发送' }}
+          {{ consultPicked.length > 1 ? '发起会诊' : '发送' }}
         </el-button>
       </div>
     </el-main>
@@ -154,13 +160,14 @@
 </template>
 
 <script setup>
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, detail } from '../api'
+import { workflows } from '../api/workflows'
 import { streamChat } from '../api/chat'
 import { useAuthStore } from '../stores/auth'
 
@@ -174,26 +181,47 @@ const currentSessionId = ref(null)
 const messages = ref([])
 const input = ref('')
 const sending = ref(false)
-const forcedRole = ref(null)
 const msgBox = ref(null)
 const pageLoading = ref(false)
 const msgLoading = ref(false)
-const consultMode = ref(false)
 const consultPicked = ref([])
 const searchKw = ref('')
+const dispatchNotice = ref('')
 let searchTimer = null
 
 const ROLE_EMOJI = {
-  dispatcher: '🧭', pm: '📋', project_manager: '🗓️', frontend: '🖥️',
-  backend: '⚙️', algorithm: '🧠', test: '🧪', ui: '🎨', deploy: '🚀', faq: '❓',
+  dispatcher: '🧭',
+  pm: '📋',
+  project_manager: '🗓️',
+  frontend: '🖥️',
+  backend: '⚙️',
+  algorithm: '🧠',
+  test: '🧪',
+  ui: '🎨',
+  deploy: '🚀',
+  faq: '❓',
 }
 const ROLE_COLOR = {
-  dispatcher: '#6b7280', pm: '#8b5cf6', project_manager: '#0ea5e9', frontend: '#10b981',
-  backend: '#3b82f6', algorithm: '#f59e0b', test: '#ef4444', ui: '#ec4899', deploy: '#14b8a6', faq: '#909399',
+  dispatcher: '#6b7280',
+  pm: '#8b5cf6',
+  project_manager: '#0ea5e9',
+  frontend: '#10b981',
+  backend: '#3b82f6',
+  algorithm: '#f59e0b',
+  test: '#ef4444',
+  ui: '#ec4899',
+  deploy: '#14b8a6',
+  faq: '#909399',
 }
 const ROUTE_DESC = {
-  forced: '定向咨询', l1: '规则路由', l3: 'AI 路由', keep: '上下文延续', fallback: '默认角色', faq: '常见问题库命中',
+  forced: '定向咨询',
+  l1: '规则路由',
+  l3: 'AI 路由',
+  keep: '上下文延续',
+  fallback: '默认角色',
+  faq: '常见问题库命中',
   consult: '多角色会诊',
+  auto: '自动分配',
 }
 
 const md = new MarkdownIt({
@@ -204,7 +232,9 @@ const md = new MarkdownIt({
     if (lang && hljs.getLanguage(lang)) {
       try {
         return `<pre><code class="hljs">${hljs.highlight(code, { language: lang }).value}</code></pre>`
-      } catch { /* fallthrough */ }
+      } catch {
+        /* fallthrough */
+      }
     }
     return `<pre><code class="hljs">${md.utils.escapeHtml(code)}</code></pre>`
   },
@@ -216,14 +246,27 @@ const roleColor = (code) => ROLE_COLOR[code] || '#6b7280'
 const roleLabel = (m) => m.role_name || 'AI 助教'
 const forcedType = () => 'primary'
 const routeDesc = (m) => (m.route_source && ROUTE_DESC[m.route_source]) || ''
-const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
-const scrollBottom = () => nextTick(() => { if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight })
+const fmtTime = (iso) =>
+  iso
+    ? new Date(iso).toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : ''
+const scrollBottom = () =>
+  nextTick(() => {
+    if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight
+  })
 
 async function loadData() {
   pageLoading.value = true
   try {
     const [teamRes, personaRes, sessionRes] = await Promise.all([
-      api.getMyTeam(), api.getPersonas(), api.listSessions(true, searchKw.value),
+      api.getMyTeam(),
+      api.getPersonas(),
+      api.listSessions(true, searchKw.value),
     ])
     team.value = teamRes.data.teams[0] || null
     personas.value = personaRes.data
@@ -241,9 +284,11 @@ function onSearch() {
 }
 
 function newChat() {
+  if (sending.value) return
   currentSessionId.value = null
+  dispatchNotice.value = ''
+  consultPicked.value = []
   messages.value = []
-  forcedRole.value = null
 }
 
 async function openSession(id) {
@@ -252,7 +297,6 @@ async function openSession(id) {
   try {
     const { data } = await api.getMessages(id)
     currentSessionId.value = id
-    forcedRole.value = null
     messages.value = data.map((m) => ({
       sender: m.sender === 'user' ? 'user' : 'agent',
       content: m.content,
@@ -272,11 +316,14 @@ async function refreshSessions() {
   try {
     const { data } = await api.listSessions(true, searchKw.value)
     sessions.value = data
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 }
 
 function archiveSession(s, toArchive) {
-  api.patchSession(s.id, { status: toArchive ? 'archived' : 'active' })
+  api
+    .patchSession(s.id, { status: toArchive ? 'archived' : 'active' })
     .then(() => {
       ElMessage.success(toArchive ? '已归档' : '已恢复')
       refreshSessions()
@@ -285,60 +332,78 @@ function archiveSession(s, toArchive) {
 }
 
 function isPicked(p) {
-  if (consultMode.value) return consultPicked.value.some((x) => x.role_code === p.role_code)
-  return forcedRole.value?.role_code === p.role_code
+  return p.role_code === 'dispatcher'
+    ? !consultPicked.value.length
+    : consultPicked.value.some((x) => x.role_code === p.role_code)
 }
-
-function toggleConsult() {
-  consultMode.value = !consultMode.value
-  forcedRole.value = null
-  if (consultMode.value) ElMessage.info('会诊模式：点击头像勾选 2-4 个角色，调度者自动汇总')
-  else consultPicked.value = []
-}
-
 function removePicked(p) {
   consultPicked.value = consultPicked.value.filter((x) => x.role_code !== p.role_code)
 }
-
 function pickRole(p) {
   if (sending.value) return
-  if (consultMode.value) {
-    if (p.role_code === 'dispatcher') {
-      ElMessage.info('调度者负责汇总各角色观点，无需勾选')
-      return
-    }
-    const idx = consultPicked.value.findIndex((x) => x.role_code === p.role_code)
-    if (idx >= 0) consultPicked.value.splice(idx, 1)
-    else if (consultPicked.value.length >= 4) ElMessage.warning('会诊最多勾选 4 个角色')
-    else consultPicked.value.push(p)
-    return
-  }
   if (p.role_code === 'dispatcher') {
-    forcedRole.value = null
-    ElMessage.info('已选择自动路由，直接输入问题即可')
+    consultPicked.value = []
     return
   }
-  forcedRole.value = forcedRole.value?.role_code === p.role_code ? null : p
+  if (isPicked(p)) removePicked(p)
+  else if (consultPicked.value.length >= 4) ElMessage.warning('最多选择 4 个角色')
+  else consultPicked.value.push(p)
 }
 
-function send() {
+async function send() {
   const text = input.value.trim()
   if (!text || sending.value) return
-  let consultRoles = null
-  if (consultMode.value) {
-    if (consultPicked.value.length < 2) {
-      ElMessage.warning('会诊需勾选至少 2 个角色')
-      return
+  sending.value = true
+  let selected = consultPicked.value.map((p) => p.role_code)
+  try {
+    if (selected.length) {
+      const { data } = await workflows.dispatch({
+        message: text,
+        session_id: currentSessionId.value,
+        role_code: selected.length === 1 ? selected[0] : null,
+        consult_roles: selected.length > 1 ? selected : [],
+      })
+      dispatchNotice.value = data.reason
+      if (data.mismatch) {
+        try {
+          await ElMessageBox.confirm(
+            data.reason + '。当前选择可能不匹配，是否使用推荐角色？',
+            '角色匹配提醒',
+            {
+              confirmButtonText: '使用推荐角色',
+              cancelButtonText: '保留我的选择',
+              distinguishCancelAndClose: true,
+            }
+          )
+          selected = data.roles
+        } catch (action) {
+          if (action === 'close') {
+            sending.value = false
+            return
+          }
+        }
+      }
     }
-    consultRoles = consultPicked.value.map((p) => p.role_code)
+  } catch (e) {
+    sending.value = false
+    ElMessage.error(detail(e, '角色判断失败，请重试'))
+    return
   }
+  const consultRoles = selected.length > 1 ? selected : null
   input.value = ''
   sending.value = true
   messages.value.push({ sender: 'user', content: text })
   // 单轮/定向：预建气泡；会诊：由 segment 事件逐段建气泡
   let cur = null
   if (!consultRoles) {
-    cur = { sender: 'agent', content: '', streaming: true, role_code: null, role_name: null, route_source: null }
+    cur = reactive({
+      sender: 'agent',
+      content: '',
+      streaming: true,
+      role_code: null,
+      role_name: null,
+      route_source: null,
+    })
     messages.value.push(cur)
   }
   scrollBottom()
@@ -347,11 +412,18 @@ function send() {
     {
       session_id: currentSessionId.value,
       message: text,
-      role_code: forcedRole.value?.role_code ?? null,
+      role_code: selected.length === 1 ? selected[0] : null,
       consult_roles: consultRoles ?? [],
     },
     {
+      onNotice(m) {
+        dispatchNotice.value = m.reason + (m.mismatch ? '；已保留本轮指定角色' : '')
+      },
       onMeta(m) {
+        if (m.route.source === 'consult' && cur && !cur.content) {
+          messages.value = messages.value.filter((x) => x !== cur)
+          cur = null
+        }
         currentSessionId.value = m.session_id
         if (cur && m.route.source !== 'consult') {
           cur.role_code = m.route.role_code
@@ -360,20 +432,28 @@ function send() {
         }
       },
       onSegment(seg) {
-        cur = {
+        if (cur) cur.streaming = false
+        cur = reactive({
           sender: 'agent',
           content: '',
           streaming: true,
           role_code: seg.role_code,
           role_name: seg.summary ? `${seg.role_name} · 汇总` : seg.role_name,
           route_source: 'consult',
-        }
+        })
         messages.value.push(cur)
         scrollBottom()
       },
       onDelta(t) {
         if (!cur) {
-          cur = { sender: 'agent', content: '', streaming: true, role_code: null, role_name: null, route_source: null }
+          cur = reactive({
+            sender: 'agent',
+            content: '',
+            streaming: true,
+            role_code: null,
+            role_name: null,
+            route_source: null,
+          })
           messages.value.push(cur)
         }
         cur.content += t
@@ -382,7 +462,6 @@ function send() {
       onDone() {
         if (cur) cur.streaming = false
         sending.value = false
-        forcedRole.value = null
         consultPicked.value = []
         refreshSessions()
       },
@@ -395,7 +474,7 @@ function send() {
         }
         sending.value = false
       },
-    },
+    }
   )
 }
 
@@ -408,7 +487,9 @@ onMounted(loadData)
 </script>
 
 <style scoped>
-.chat-page { height: 100vh; }
+.chat-page {
+  height: 100vh;
+}
 .sidebar {
   border-right: 1px solid #e4e7ed;
   display: flex;
@@ -416,10 +497,24 @@ onMounted(loadData)
   background: #fafbfc;
   padding: 14px 12px;
 }
-.side-header { margin-bottom: 12px; }
-.brand { font-size: 20px; font-weight: 700; }
-.team-name { font-size: 12px; color: #909399; margin-top: 2px; }
-.nav-links { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.side-header {
+  margin-bottom: 12px;
+}
+.brand {
+  font-size: 20px;
+  font-weight: 700;
+}
+.team-name {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 2px;
+}
+.nav-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+}
 .nav-link {
   font-size: 13px;
   color: #606266;
@@ -427,11 +522,25 @@ onMounted(loadData)
   padding: 6px 10px;
   border-radius: 6px;
 }
-.nav-link:hover { background: #ecf5ff; }
-.nav-link.router-link-active { background: #d9ecff; color: #409eff; font-weight: 600; }
-.new-btn { width: 100%; margin-bottom: 8px; }
-.session-search { margin-bottom: 10px; }
-.session-list { flex: 1; overflow-y: auto; }
+.nav-link:hover {
+  background: #ecf5ff;
+}
+.nav-link.router-link-active {
+  background: #d9ecff;
+  color: #409eff;
+  font-weight: 600;
+}
+.new-btn {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.session-search {
+  margin-bottom: 10px;
+}
+.session-list {
+  flex: 1;
+  overflow-y: auto;
+}
 .session-item {
   padding: 8px 10px;
   border-radius: 8px;
@@ -439,13 +548,38 @@ onMounted(loadData)
   position: relative;
   margin-bottom: 4px;
 }
-.session-item:hover { background: #ecf5ff; }
-.session-item.active { background: #d9ecff; }
-.session-item.archived { opacity: 0.6; }
-.s-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.s-meta { font-size: 11px; color: #909399; display: flex; gap: 6px; align-items: center; margin-top: 3px; }
-.s-actions { position: absolute; right: 8px; top: 8px; display: none; }
-.session-item:hover .s-actions { display: block; }
+.session-item:hover {
+  background: #ecf5ff;
+}
+.session-item.active {
+  background: #d9ecff;
+}
+.session-item.archived {
+  opacity: 0.6;
+}
+.s-title {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.s-meta {
+  font-size: 11px;
+  color: #909399;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 3px;
+}
+.s-actions {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: none;
+}
+.session-item:hover .s-actions {
+  display: block;
+}
 .side-footer {
   border-top: 1px solid #e4e7ed;
   padding-top: 10px;
@@ -455,7 +589,11 @@ onMounted(loadData)
   justify-content: space-between;
   align-items: center;
 }
-.main { display: flex; flex-direction: column; padding: 0; }
+.main {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
 .persona-bar {
   display: flex;
   gap: 14px;
@@ -463,19 +601,42 @@ onMounted(loadData)
   border-bottom: 1px solid #e4e7ed;
   overflow-x: auto;
 }
-.persona { text-align: center; cursor: pointer; flex-shrink: 0; }
-.picked .avatar { outline: 3px solid #409eff; }
+.persona {
+  text-align: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.picked .avatar {
+  outline: 3px solid #409eff;
+}
 .avatar {
-  width: 44px; height: 44px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 22px;
   color: #fff;
 }
-.p-name { font-size: 11px; color: #606266; margin-top: 3px; }
-.messages { flex: 1; overflow-y: auto; padding: 20px 15%; background: #f5f7fa; }
-.msg-row { display: flex; margin-bottom: 14px; }
-.msg-row.right { justify-content: flex-end; }
+.p-name {
+  font-size: 11px;
+  color: #606266;
+  margin-top: 3px;
+}
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 15%;
+  background: #f5f7fa;
+}
+.msg-row {
+  display: flex;
+  margin-bottom: 14px;
+}
+.msg-row.right {
+  justify-content: flex-end;
+}
 .bubble {
   max-width: 80%;
   border-radius: 10px;
@@ -483,20 +644,76 @@ onMounted(loadData)
   font-size: 14px;
   line-height: 1.65;
 }
-.bubble.user { background: #409eff; color: #fff; }
-.bubble.agent { background: #fff; border: 1px solid #e4e7ed; }
-.route-tag { margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
-.route-desc { font-size: 11px; color: #909399; }
-.content :deep(p) { margin: 4px 0; }
-.content :deep(pre) { background: #f6f8fa; border-radius: 6px; padding: 10px; overflow-x: auto; }
-.content :deep(code) { font-family: Consolas, Monaco, monospace; font-size: 13px; }
-.content :deep(table) { border-collapse: collapse; }
-.content :deep(th), .content :deep(td) { border: 1px solid #dcdfe6; padding: 4px 10px; }
-.typing { color: #909399; }
-.err { color: #f56c6c; margin-top: 6px; font-size: 13px; }
-.consult-toggle { flex-shrink: 0; margin-right: 2px; }
-.consult-tags { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
-.consult-hint { font-size: 12px; color: #909399; }
-.input-bar { padding: 12px 15%; border-top: 1px solid #e4e7ed; position: relative; }
-.send-btn { position: absolute; right: calc(15% + 10px); bottom: 20px; }
+.bubble.user {
+  background: #409eff;
+  color: #fff;
+}
+.bubble.agent {
+  background: #fff;
+  border: 1px solid #e4e7ed;
+}
+.route-tag {
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.route-desc {
+  font-size: 11px;
+  color: #909399;
+}
+.content :deep(p) {
+  margin: 4px 0;
+}
+.content :deep(pre) {
+  background: #f6f8fa;
+  border-radius: 6px;
+  padding: 10px;
+  overflow-x: auto;
+}
+.content :deep(code) {
+  font-family: Consolas, Monaco, monospace;
+  font-size: 13px;
+}
+.content :deep(table) {
+  border-collapse: collapse;
+}
+.content :deep(th),
+.content :deep(td) {
+  border: 1px solid #dcdfe6;
+  padding: 4px 10px;
+}
+.typing {
+  color: #909399;
+}
+.err {
+  color: #f56c6c;
+  margin-top: 6px;
+  font-size: 13px;
+}
+.consult-toggle {
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+.consult-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.consult-hint {
+  font-size: 12px;
+  color: #909399;
+}
+.input-bar {
+  padding: 12px 15%;
+  border-top: 1px solid #e4e7ed;
+  position: relative;
+}
+.send-btn {
+  position: absolute;
+  right: calc(15% + 10px);
+  bottom: 20px;
+}
 </style>

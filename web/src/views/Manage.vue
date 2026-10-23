@@ -116,7 +116,7 @@ const importing = ref(false)
 const file = ref(null)
 const result = ref(null)
 
-const canImport = computed(() => ['teacher', 'ta'].includes(auth.user?.role))
+const canImport = computed(() => ['teacher', 'ta', 'admin'].includes(auth.user?.role))
 const canViewTaskbooks = computed(() => ['teacher', 'admin'].includes(auth.user?.role))
 
 const tbDlgVisible = ref(false)

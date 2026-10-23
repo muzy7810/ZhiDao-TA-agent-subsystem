@@ -66,6 +66,13 @@ def _make_local_repo(path: str) -> None:
 
 Base.metadata.create_all(bind=engine)
 seed(sessionmaker(bind=engine)())
+# These fixtures focus on progress permissions; password gates are in smoke_workflows.
+from app.database import SessionLocal  # noqa: E402
+from app.models import User as FixtureUser  # noqa: E402
+
+with SessionLocal() as fixture_db:
+    fixture_db.query(FixtureUser).update({"must_change_password": False})
+    fixture_db.commit()
 client = TestClient(app)
 
 

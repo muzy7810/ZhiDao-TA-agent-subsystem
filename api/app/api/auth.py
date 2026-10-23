@@ -30,7 +30,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     db.commit()
 
     return LoginOut(
-        access_token=create_access_token(user.id, user.role),
+        access_token=create_access_token(user.id, user.role, user.auth_version),
         must_change_password=user.must_change_password,
         user=UserOut.model_validate(user),
     )

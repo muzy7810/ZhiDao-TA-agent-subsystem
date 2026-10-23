@@ -46,6 +46,7 @@ class User(TimestampMixin, Base):
     role: Mapped[str] = mapped_column(String(20), nullable=False)  # admin/teacher/ta/student
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
 
 class Team(TimestampMixin, Base):

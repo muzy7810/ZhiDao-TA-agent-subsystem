@@ -1,10 +1,11 @@
 """任务书 / 研究规划 / 看板任务 / 技能标签的入参模型。"""
 from datetime import date
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TaskBookIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     title: str = Field(min_length=1, max_length=200)
     content: str = Field(min_length=1, max_length=20000)
 
@@ -14,6 +15,7 @@ class PlanGenerateIn(BaseModel):
 
 
 class PlanTaskIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     milestone: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2000)
@@ -22,8 +24,9 @@ class PlanTaskIn(BaseModel):
 
 
 class PlanTaskPatch(BaseModel):
-    milestone: str | None = Field(default=None, max_length=100)
-    title: str | None = Field(default=None, max_length=200)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    milestone: str | None = Field(default=None, min_length=1, max_length=100)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     role_tag: str | None = Field(default=None, max_length=30)
     status: str | None = Field(default=None, pattern="^(todo|doing|done|blocked)$")

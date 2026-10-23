@@ -118,3 +118,29 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 - 新模块建 `web/src/api/<模块>.js`，不在组件里裸写 axios
 - SSE 用 `streamChat`，不要用 EventSource（它不支持 POST 与 Authorization 头）
 - 渲染 AI 回答必须走 `Chat.vue` 里同一个 `render()`（markdown-it，`html:false` 防 XSS）
+
+
+## 2026-10-23 核心流程补齐（功能分支，合入状态以 PR 为准）
+
+以下路径均在 `/api/v1` 下，全部要求登录。新建或重置密码后的账号只能调用 `/auth/change-password`，业务接口返回 403；重置、角色变更和停启用会使旧 JWT 失效（`ver` 校验）。
+
+| 方法与路径 | 权限 | 入参 / 响应 |
+|---|---|---|
+| GET /admin/users | admin | q、role、page、size；返回 total/items，不含密码哈希 |
+| POST /admin/users | admin | username、real_name、role、password；首次登录改密 |
+| PATCH /admin/users/{id} | admin | real_name/role/status；禁止停用或降权自己，保留有效管理员；有关联组时须先调整关系再改角色 |
+| POST /admin/users/{id}/reset-password | admin | password；本人使用个人改密接口；不记录明文密码 |
+| GET /admin/logs | admin | page，每页 20 条操作记录 |
+| POST /teams/import、GET /teams/import-template | teacher/ta/admin | 原 Excel 契约不变，管理员可导入学生账号和课题组；工作人员账号由专用账号页创建 |
+| POST /plan/tasks、DELETE /plan/tasks/{id} | 本组学生 | 组长直接生效；组员返回 `{pending:true,request_id}`，任务不变，不能按原成功响应直接刷新为已完成 |
+| GET /plan/requests | 本组学生 | 组长看本组，成员只看本人，最近 200 条，包含申请内容、状态和理由 |
+| POST /plan/requests/{id}/review | 本组组长 | decision=approved/rejected、reason；不能自审；重复提交已审核结果不重复执行 |
+| POST /plan/tasks/bulk | 本组学生 | task_ids(1–100)、action=edit/delete、patch；同一版本内执行，先校验所有目标再写入；只修改显式字段，日期/角色 null 可清空，其他必填字段不可清空 |
+| POST /taskbooks/import | 本组组长 | multipart file；PDF/DOCX/MD/TXT，最大 10MB，PDF ≤100页、DOCX 解压 ≤30MB、正文 ≤20000字符；仅返回预览文字，确认后复用 POST /taskbooks 保存新版本 |
+| POST /agent/dispatch | 本组学生 | 沿用 ChatIn；返回 roles/mismatch/reason，手动选择前置提醒。会话归属和归档状态均验证 |
+
+审批通过前会复核申请人仍在本组、创建所基于的规划版本未变化、待删除任务仍与申请快照相同。冲突返回 409，状态和所有任务均回滚，组长可驳回后让成员重新申请；跨组 id 返回 404。
+
+SSE 新增 `notice` 事件，形如 `{"roles":["backend","frontend"],"mismatch":false,"reason":"…"}`。自动每轮判断，单领域走单角色（route.source=auto）；跨领域 2–4 个角色复用 consult 分段、调度者汇总及逐段历史。手动选择仍有最终决定权，错配提醒允许保留或使用推荐；FAQ 单角色命中仍直接返回、不调用分类器。没有可用角色时清晰报错，分类失败按上轮启用角色/后端/其他启用角色降级。
+
+文件导入不保存原文件、不是 OCR；扫描 PDF、加密/损坏文件、旧 DOC、超长内容均明确报错，不截断或自动生成版本。界面先展示任务书正文，再展开编辑。
