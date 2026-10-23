@@ -1,169 +1,220 @@
-"""代码感知模块冒烟：不依赖 PostgreSQL 与 DeepSeek Key，用 SQLite + 本地 git 仓库验证：
-
-  迁移(含 0002) → 仓库绑定（组内共享/越权）→ 特征提取（真实 git 仓库）→
-  规则层快照 → LLM 降级与融合（mock）→ 历史快照 → 异常路径
-
-运行：cd api && python scripts/smoke_progress.py
-"""
+"""离线进度验收：迁移、项目书、ZIP、权限、工期、模型融合、降级及历史证据。"""
+import asyncio
+import io
+import json
 import os
-import subprocess
 import sys
 import tempfile
+import zipfile
+from datetime import date, datetime, timezone
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+scratch = Path(tempfile.mkdtemp(prefix="zd_progress_v2_"))
+os.environ["DATABASE_URL"] = "sqlite:///" + str(scratch / "test.db")
+os.environ["SOURCE_ARCHIVE_DIR"] = str(scratch / "archives")
+os.environ["DEEPSEEK_API_KEY"] = ""
+os.environ["LLM_LOCAL"] = "false"
 
-_tmpdir = tempfile.mkdtemp(prefix="zd_prog_smoke_")
-os.environ["DATABASE_URL"] = f"sqlite:///{_tmpdir}/smoke.db"
-os.environ["DEEPSEEK_API_KEY"] = ""  # 置空占位：config 的 .env 自动加载用 setdefault，不会覆盖
-
+from alembic.config import Config  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy.orm import sessionmaker  # noqa: E402
+from sqlalchemy import inspect  # noqa: E402
 
-from app.database import Base, engine  # noqa: E402
+import app.api.progress as progress_module  # noqa: E402
+import app.services.llm_gateway as gateway  # noqa: E402
+from alembic import command  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.database import SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seeds.seed import seed  # noqa: E402
-from app.services.progress import analyzer  # noqa: E402
+from app.services.progress.evaluation import schedule_status  # noqa: E402
+from app.services.taskbook_files import extract_taskbook  # noqa: E402
 
-PASS, FAIL = [], []
-
-
-def check(name, cond, extra=""):
-    (PASS if cond else FAIL).append(name)
-    print(f"  {'✓' if cond else '✗'} {name} {extra}")
+checks = 0
 
 
-def _git_available() -> bool:
-    try:
-        analyzer.ensure_git_executable()
-        return True
-    except RuntimeError:
-        return False
+def check(label, value):
+    global checks
+    assert value, label
+    checks += 1
+    print("PASS", label)
 
 
-def _make_local_repo(path: str) -> None:
-    os.makedirs(path, exist_ok=True)
-    git_exe = analyzer._git_exe()
-
-    def git(*args):
-        subprocess.run(
-            [git_exe, "-C", path, *args], check=True, capture_output=True,
-        )
-    git("init")
-    git("config", "user.name", "smoke")
-    git("config", "user.email", "smoke@test")
-    with open(os.path.join(path, "README.md"), "w", encoding="utf-8") as f:
-        f.write("# demo\n")
-    git("add", ".")
-    git("commit", "-m", "init project")
-    os.makedirs(os.path.join(path, "test"), exist_ok=True)
-    with open(os.path.join(path, "test", "test_demo.py"), "w", encoding="utf-8") as f:
-        f.write("def test_ok():\n    assert True\n")
-    with open(os.path.join(path, "app.py"), "w", encoding="utf-8") as f:
-        f.write("print('hello')\n")
-    git("add", ".")
-    git("commit", "-m", "feat: add app and tests")
-
-
-Base.metadata.create_all(bind=engine)
-seed(sessionmaker(bind=engine)())
+config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+command.upgrade(config, "head")
+check("迁移0003创建源码版本表", "source_archive" in inspect(engine).get_table_names())
+command.downgrade(config, "0004")
+check("迁移可降级", "source_archive" not in inspect(engine).get_table_names())
+command.upgrade(config, "head")
+with SessionLocal() as db:
+    seed(db)
 client = TestClient(app)
 
 
-def _login(username, password):
-    r = client.post("/api/v1/auth/login", json={"username": username, "password": password})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+def login(name):
+    response = client.post("/api/v1/auth/login", json={"username": name, "password": "Stu@1234"})
+    assert response.status_code == 200
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
 
 
-print("\n[1] 仓库绑定")
-H = _login("stu101", "Stu@1234")  # G01 组长
-H2 = _login("stu102", "Stu@1234")  # G01 组员
-HX = _login("stu201", "Stu@1234")  # G02 组长
+h, member, other = login("stu101"), login("stu102"), login("stu201")
+check("未登录401", client.get("/api/v1/progress/1").status_code == 401)
+check("跨组404", client.get("/api/v1/progress/1", headers=other).status_code == 404)
+check("跨组上传404", client.post("/api/v1/progress/1/archives", headers=other, files={"file": ("a.zip", b"bad")}).status_code == 404)
+check("无源码刷新400", client.post("/api/v1/progress/1/refresh", headers=h).status_code == 400)
+check("组员不可改工期", client.put("/api/v1/progress/1/schedule", headers=member, json={"start_date": "2026-10-01", "total_days": 30}).status_code == 403)
+check("拒绝小数工期", client.put("/api/v1/progress/1/schedule", headers=h, json={"start_date": "2026-10-01", "total_days": 1.5}).status_code == 400)
+data = {"title": "本地模型助教", "start_date": "2026-10-01", "total_days": "30"}
+book_text = "# 项目目标\n实现问答API，并完成自动化测试和部署验收。"
+response = client.post("/api/v1/taskbooks/upload", headers=h, data=data, files={"file": ("项目书.md", book_text.encode())})
+check("项目书上传成功", response.status_code == 200)
+book = response.json()
+check("提取正文与来源", book["content"] == book_text and len(book["source_metadata"]["sha256"]) == 64)
+check("保存项目工期", client.get("/api/v1/progress/1", headers=h).json()["schedule"]["total_days"] == 30)
+check("组员可回看项目书", client.get("/api/v1/taskbooks", headers=member).json()["items"][0]["id"] == book["id"])
+check("组员不可上传项目书", client.post("/api/v1/taskbooks/upload", headers=member, data=data, files={"file": ("a.txt", b"test")}).status_code == 403)
+check("拒绝损坏DOCX", client.post("/api/v1/taskbooks/upload", headers=h, data=data, files={"file": ("a.docx", b"broken")}).status_code == 400)
+check("拒绝空正文", client.post("/api/v1/taskbooks/upload", headers=h, data=data, files={"file": ("a.txt", b" ")}).status_code == 400)
+check("拒绝超长正文", client.post("/api/v1/taskbooks/upload", headers=h, data=data, files={"file": ("a.txt", b"x"*20001)}).status_code == 400)
 
-r = client.post("/api/v1/progress/1/refresh", headers=H)
-check("未绑定仓库刷新 400", r.status_code == 400)
-r = client.post(
-    "/api/v1/progress/1/repo", headers=H,
-    json={"repo_url": "ext::sh -c curl@evil.sh"},
-)
-check("恶意协议 URL 绑定 400（命令注入防护）", r.status_code == 400, r.text[:80])
-r = client.post("/api/v1/progress/1/repo", headers=HX, json={"repo_url": "https://x.com/a/b.git"})
-check("跨组绑定 404", r.status_code == 404)
-r = client.get("/api/v1/progress/1", headers=HX)
-check("跨组查询 404", r.status_code == 404)
+docx = io.BytesIO()
+with zipfile.ZipFile(docx, "w") as z:
+    z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>项目目标</w:t></w:r></w:p></w:body></w:document>')
+check("DOCX提取", extract_taskbook("a.docx", docx.getvalue())[0] == "项目目标")
 
-print("\n[2] Git 特征与快照（本地真实仓库）")
-if not _git_available():
-    print("  ! 未找到 git 可执行文件，跳过特征用例（CI 的 ubuntu 自带 git，不受影响）")
-    sys.exit(1 if FAIL else 0)
-
-repo_path = os.path.join(_tmpdir, "demo_repo")
-_make_local_repo(repo_path)
-from pathlib import Path as _Path  # noqa: E402
-
-repo_uri = _Path(repo_path).as_uri()  # file:///…，白名单内
-
-r = client.post("/api/v1/progress/1/repo", headers=H, json={"repo_url": repo_uri})
-check("组长绑定仓库", r.status_code == 200)
-r = client.get("/api/v1/progress/1", headers=H2)
-check("组内共享可见 repo_url", r.status_code == 200 and r.json()["repo_url"] == repo_uri)
-
-r = client.post("/api/v1/progress/1/refresh", headers=H2)
-check("组员刷新生成快照", r.status_code == 200, r.text[:120])
-snap = r.json()
-check("commit 数与净增量正确", snap["metrics"]["commits_7d"] == 2 and snap["metrics"]["net_loc_7d"] > 0,
-      str(snap["metrics"]))
-check("stage 合法且进度在区间", snap["stage"] in analyzer.STAGE_OPTIONS
-      and 0 <= snap["progress_pct"] <= 100, f"{snap['stage']} {snap['progress_pct']}")
-check("无 Key 走规则层降级", "规则层判定" in snap["detail"])
-
-r = client.post("/api/v1/progress/1/refresh", headers=H)
-check("再次刷新 history 累积", r.status_code == 200)
-r = client.get("/api/v1/progress/1", headers=H)
-check("历史快照 2 条", len(r.json()["history"]) == 2)
-
-bad_path = os.path.join(_tmpdir, "not_a_repo")
-os.makedirs(bad_path, exist_ok=True)
-r = client.post("/api/v1/progress/1/repo", headers=H, json={"repo_url": _Path(bad_path).as_uri()})
-check("绑定非 git 目录后刷新 400", client.post(
-    "/api/v1/progress/1/refresh", headers=H).status_code == 400)
-client.post("/api/v1/progress/1/repo", headers=H, json={"repo_url": repo_uri})  # 恢复
-
-r = client.get("/api/v1/progress/1", params={"limit": 1}, headers=H)
-check("limit=1 只返回 1 条历史", len(r.json()["history"]) == 1)
-r = client.get("/api/v1/progress/1", params={"limit": 500}, headers=H)
-check("超限 limit 正常钳制返回", r.status_code == 200 and len(r.json()["history"]) >= 2)
-
-print("\n[3] LLM 融合层（mock chat_once）")
-import app.api.progress as progress_module  # noqa: E402
-
-_orig_chat = progress_module.chat_once
+for title in ["完成API", "测试验收"]:
+    response = client.post("/api/v1/plan/tasks", headers=h, json={"milestone": "开发", "title": title, "description": "运行测试并提供结果", "due_date": "2026-10-10"})
+    assert response.status_code == 200
+    if title == "完成API":
+        client.patch("/api/v1/plan/tasks/" + str(response.json()["id"]), headers=h, json={"status": "done"})
 
 
-async def _fake_chat(messages, temperature=0.0, max_tokens=100):
-    import json as _json
-    return _json.dumps({"stage": "开发", "progress": 70, "reason": "已有测试目录与多模块结构"}), None
+def archive(files):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return stream.getvalue()
 
 
-progress_module.chat_once = _fake_chat
-r = client.post("/api/v1/progress/1/refresh", headers=H)
-snap = r.json()
-check("LLM 可用时融合判定", r.status_code == 200 and "LLM 层" in snap["detail"], snap["detail"][:80])
-rule_pct = float(snap["detail"].split("规则层 ")[1].split("%")[0])
-check("融合进度 = 规则×0.5 + LLM×0.5", abs(snap["progress_pct"] - round(0.5 * rule_pct + 0.5 * 70, 1)) < 0.11,
-      f"progress={snap['progress_pct']} rule={rule_pct}")
+source = archive({"project/api/main.py": "print('one')\nprint('two')\n", "project/docs/README.md": "# API设计"})
+response = client.post("/api/v1/progress/1/archives", headers=h, files={"file": ("source.zip", source)})
+check("源码上传成功", response.status_code == 201)
+check("源码统计准确", response.json()["source_files"] == 1 and response.json()["total_source_lines"] == 2)
+for name in ["../escape.py", "/root.py", "C:/evil.py"]:
+    response = client.post("/api/v1/progress/1/archives", headers=h, files={"file": ("bad.zip", archive({name: "x"}))})
+    check("拒绝危险路径" + name, response.status_code == 400)
+
+response = client.post("/api/v1/progress/1/refresh", headers=member)
+check("组员刷新成功", response.status_code == 200)
+first = response.json()
+check("无模型纯规则45%", first["progress_pct"] == 45 and first["metrics"]["assessment_mode"] == "rule_fallback")
+check("详细路径依据", any("api/main.py" in c["paths"] for c in first["metrics"]["rule"]["checks"]))
+check("工期与建议写入快照", first["metrics"]["schedule"]["configured"] and bool(first["metrics"]["next_steps"]))
+check("固定项目书版本", first["metrics"]["evidence"]["taskbook"]["id"] == book["id"])
+check("上传数不冒充commit", first["metrics"]["uploads_7d"] == 1 and first["metrics"]["commits_7d"] is None)
+check("阶段不冒充部署验收", first["stage"] == "开发")
+
+original = progress_module.chat_once
 
 
-async def _bad_chat(messages, temperature=0.0, max_tokens=100):
-    return "not json", None
+async def fake(messages, **kwargs):
+    evidence = json.loads(messages[-1]["content"])
+    assert "taskbook" in evidence and "schedule" in evidence
+    return json.dumps({"stage": "开发", "progress": 65, "reason": "api/main.py存在，测试尚无运行证据", "next_steps": ["补齐API测试，运行并记录通过与失败数"]}), None
 
 
-progress_module.chat_once = _bad_chat
-r = client.post("/api/v1/progress/1/refresh", headers=H)
-check("LLM 输出非法自动降级规则层", r.status_code == 200 and "规则层判定" in r.json()["detail"])
-progress_module.chat_once = _orig_chat
+progress_module.chat_once = fake
+second = client.post("/api/v1/progress/1/refresh", headers=h).json()
+check("规则与模型50/50融合", second["progress_pct"] == 55)
+check("模型建议与来源", second["metrics"]["next_steps"][-1]["source"] == "模型")
 
-print(f"\n结果：{len(PASS)} 通过 / {len(FAIL)} 失败")
-if FAIL:
-    print("失败项：", FAIL)
-    sys.exit(1)
-print("代码感知冒烟全部通过 ✔")
+
+async def bad(*args, **kwargs):
+    return '{"stage":"部署","progress":NaN,"reason":"错误"}', None
+
+
+progress_module.chat_once = bad
+fallback = client.post("/api/v1/progress/1/refresh", headers=h).json()
+check("非有限模型分降级", fallback["progress_pct"] == 45 and fallback["metrics"]["warning"])
+progress_module.chat_once = original
+client.put("/api/v1/progress/1/schedule", headers=h, json={"start_date": "2026-10-01", "total_days": 60})
+history = client.get("/api/v1/progress/1", headers=h).json()
+check("工期修改不改历史", history["history"][-1]["metrics"]["schedule"]["total_days"] == 30 and history["schedule"]["total_days"] == 60)
+check("current历史契约", history["current"]["id"] == history["history"][0]["id"] and len(history["history"]) == 3)
+check("快照含trigger", history["current"]["trigger"] == "manual")
+
+for day, expected, state in [(1, 10, "领先"), (5, 50, "基本同步"), (10, 100, "滞后"), (11, 100, "已逾期")]:
+    outcome = schedule_status(date(2026, 1, 1), 10, datetime(2026, 1, day, tzinfo=timezone.utc), 50)
+    check("工期边界第" + str(day) + "天", outcome["expected_pct"] == expected and outcome["status"] == state)
+check("开始前0%", schedule_status(date(2026, 2, 1), 10, datetime(2026, 1, 31, tzinfo=timezone.utc), 0)["expected_pct"] == 0)
+check("无工期不虚构", not schedule_status(None, None, datetime.now(timezone.utc), 50)["configured"])
+
+settings.LLM_LOCAL = True
+settings.DEEPSEEK_BASE_URL = "http://localhost:11434/v1"
+check("本地无Key可用", gateway._headers() == {"Content-Type": "application/json"})
+settings.DEEPSEEK_BASE_URL = "http://example.com/v1"
+try:
+    gateway._headers()
+    raise AssertionError("应拒绝公网HTTP")
+except gateway.LLMError:
+    check("本地模式拒绝公网HTTP", True)
+settings.DEEPSEEK_BASE_URL = "http://localhost:11434/v1"
+settings.LLM_LOCAL = False
+try:
+    gateway._headers()
+    raise AssertionError("应拒绝未启用本地模式")
+except gateway.LLMError:
+    check("远程模式拒绝HTTP", True)
+
+# Real host gateway HTTP payload and LangGraph parser, using a local in-process mock transport.
+import httpx  # noqa: E402
+
+settings.LLM_LOCAL = True
+real_client = httpx.AsyncClient
+
+
+def handler(request):
+    payload = json.loads(request.content)
+    assert str(request.url) == "http://localhost:11434/v1/chat/completions"
+    assert "authorization" not in request.headers
+    assert payload["model"] == settings.DEEPSEEK_MODEL
+    return httpx.Response(200, json={"choices": [{"message": {"content": '{"stage":"开发","progress":55,"reason":"本地网关已通过","next_steps":[]}'}}]})
+
+
+gateway.httpx.AsyncClient = lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw)
+try:
+    text, _ = asyncio.run(gateway.chat_once([{"role": "user", "content": "验证"}]))
+    check("真实网关本地HTTP契约", json.loads(text)["progress"] == 55)
+finally:
+    gateway.httpx.AsyncClient = real_client
+    settings.LLM_LOCAL = False
+from pypdf import PdfWriter  # noqa: E402
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject  # noqa: E402
+
+writer = PdfWriter()
+page = writer.add_blank_page(300, 300)
+stream = DecodedStreamObject()
+stream.set_data(b"BT /F1 12 Tf 20 250 Td (Project goals and acceptance) Tj ET")
+page[NameObject("/Contents")] = writer._add_object(stream)
+page[NameObject("/Resources")] = DictionaryObject({
+    NameObject("/Font"): DictionaryObject({NameObject("/F1"): DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica")})})})
+pdf = io.BytesIO()
+writer.write(pdf)
+check("文字PDF提取", "Project goals" in extract_taskbook("project.pdf", pdf.getvalue())[0])
+blank = PdfWriter()
+blank.add_blank_page(300, 300)
+empty_pdf = io.BytesIO()
+blank.write(empty_pdf)
+try:
+    extract_taskbook("scan.pdf", empty_pdf.getvalue())
+    raise AssertionError("无文字PDF应拒绝")
+except ValueError as exc:
+    check("扫描或空PDF明确提示OCR", "OCR" in str(exc))
+settings.LLM_LOCAL = False
+settings.DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+progress_module.chat_once = original
+print(f"\n{checks} 项进度验收全部通过")

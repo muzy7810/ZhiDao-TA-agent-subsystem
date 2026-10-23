@@ -118,3 +118,15 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 - 新模块建 `web/src/api/<模块>.js`，不在组件里裸写 axios
 - SSE 用 `streamChat`，不要用 EventSource（它不支持 POST 与 Authorization 头）
 - 渲染 AI 回答必须走 `Chat.vue` 里同一个 `render()`（markdown-it，`html:false` 防 XSS）
+
+
+## 2026-10-23 源码与项目基线集成
+
+- `POST /progress/{team_id}/archives`：本组学生上传ZIP（50MB），返回201及id、filename、sha256、source_files、total_source_lines、net_lines_delta、uploaded_at。
+- `PUT /progress/{team_id}/schedule`：仅组长，`{start_date: YYYY-MM-DD, total_days: 1..3650整数}`；工期不能改写旧快照。
+- `POST /taskbooks/upload`：组长multipart文件、title、start_date、total_days，原子创建项目书新版本与工期，返回来源哈希，原文件不保留。
+- `POST /progress/{team_id}/refresh`：使用最新ZIP、任务书和规划生成快照；无ZIP400；模型不可用返回200规则快照及warning。
+- `GET /progress/{team_id}`：增加archive、schedule、is_leader；快照增加trigger，metrics含rule、model、evidence、next_steps、assessment_mode。旧快照兼容。
+- `GET /progress/{team_id}/model`、`POST /progress/{team_id}/model/test`：本组模型状态和固定文字连通测试，不传项目资料。
+- 旧`POST /progress/{team_id}/repo`保留迁移提示，返回400；ZIP上传次数不计作Git提交数。
+- 非学生修改403，跨组404，超大ZIP413；损坏文件400。规则估计不等于功能验收。

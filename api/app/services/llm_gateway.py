@@ -1,6 +1,8 @@
 """LLM 网关：DeepSeek（OpenAI 兼容）。SSE 流式 + 非流式两种调用。"""
+import ipaddress
 import json
 from typing import AsyncIterator
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -12,9 +14,25 @@ class LLMError(Exception):
 
 
 def _headers() -> dict:
-    if not settings.DEEPSEEK_API_KEY:
+    parsed = urlsplit(settings.DEEPSEEK_BASE_URL)
+    if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise LLMError("模型接口地址配置无效")
+    if parsed.scheme != "https":
+        local_host = parsed.hostname in {"localhost", "host.docker.internal"}
+        try:
+            address = ipaddress.ip_address(parsed.hostname)
+            local_host = address.is_loopback or any(address in ipaddress.ip_network(n) for n in
+                ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+        except ValueError:
+            pass
+        if not (settings.LLM_LOCAL and parsed.scheme == "http" and local_host):
+            raise LLMError("HTTP模型地址仅允许显式启用本地模式后的本机或内网IP")
+    if not settings.DEEPSEEK_API_KEY and not settings.LLM_LOCAL:
         raise LLMError("LLM_UNCONFIGURED")
-    return {"Authorization": f"Bearer {settings.DEEPSEEK_API_KEY}", "Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json"}
+    if settings.DEEPSEEK_API_KEY:
+        headers["Authorization"] = f"Bearer {settings.DEEPSEEK_API_KEY}"
+    return headers
 
 
 async def stream_chat(
@@ -33,13 +51,12 @@ async def stream_chat(
         "max_tokens": settings.LLM_MAX_TOKENS if max_tokens is None else max_tokens,
     }
     try:
-        async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL) as client:
             async with client.stream(
                 "POST", f"{settings.DEEPSEEK_BASE_URL}/chat/completions", json=payload, headers=_headers()
             ) as resp:
                 if resp.status_code != 200:
-                    body = (await resp.aread()).decode(errors="ignore")[:300]
-                    raise LLMError(f"LLM 服务返回 HTTP {resp.status_code}: {body}")
+                    raise LLMError(f"LLM 服务返回 HTTP {resp.status_code}")
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -60,7 +77,7 @@ async def stream_chat(
                     if content:
                         yield content
     except httpx.HTTPError as e:
-        raise LLMError(f"LLM 连接异常: {e}") from e
+        raise LLMError("模型连接失败或超时，请检查服务地址、端口和模型是否已加载") from e
 
 
 async def chat_once(
@@ -74,14 +91,14 @@ async def chat_once(
         "max_tokens": max_tokens,
     }
     try:
-        async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL) as client:
             resp = await client.post(
                 f"{settings.DEEPSEEK_BASE_URL}/chat/completions", json=payload, headers=_headers()
             )
             resp.raise_for_status()
             data = resp.json()
     except httpx.HTTPError as e:
-        raise LLMError(f"LLM 连接异常: {e}") from e
+        raise LLMError("模型连接失败或超时，请检查服务地址、端口和模型是否已加载") from e
     usage = data.get("usage")
     text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
     return text or "", usage

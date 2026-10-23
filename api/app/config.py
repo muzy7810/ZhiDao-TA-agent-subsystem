@@ -43,6 +43,8 @@ class Settings:
     DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "")
     DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
     DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+    LLM_LOCAL: bool = os.getenv("LLM_LOCAL", "false").lower() == "true"
+    SOURCE_ARCHIVE_DIR: str = os.getenv("SOURCE_ARCHIVE_DIR", "dev_data/archives")
     LLM_TIMEOUT: float = float(os.getenv("LLM_TIMEOUT", "60"))
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.7"))
     LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "2048"))

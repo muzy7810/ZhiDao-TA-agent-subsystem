@@ -1,0 +1,11 @@
+.env
+.env.*
+**/.env
+**/.env.*
+.venv
+dev_data
+__pycache__
+**/__pycache__
+*.db
+*.log
+.local-transfer
