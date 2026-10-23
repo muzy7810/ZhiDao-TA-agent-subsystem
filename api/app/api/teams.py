@@ -29,7 +29,7 @@ class GroupImportError(Exception):
 
 
 @router.get("/import-template")
-def download_template(user: User = Depends(require_roles("teacher", "ta"))):
+def download_template(user: User = Depends(require_roles("teacher", "ta", "admin"))):
     """下载导入模板：表头 + 示例 + 说明 sheet。"""
     wb = Workbook()
     ws = wb.active
@@ -59,7 +59,7 @@ def download_template(user: User = Depends(require_roles("teacher", "ta"))):
 async def import_teams(
     file: UploadFile,
     request: Request,
-    user: User = Depends(require_roles("teacher", "ta")),
+    user: User = Depends(require_roles("teacher", "ta", "admin")),
     db: Session = Depends(get_db),
 ):
     """Excel 批量建组。组号已存在 = 更新该组（名单以本次为准，保留已有技能标签）。"""

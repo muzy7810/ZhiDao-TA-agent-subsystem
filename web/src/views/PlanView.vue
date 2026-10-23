@@ -37,6 +37,9 @@
     </el-header>
 
     <el-main v-loading="loading">
+      <TaskRequests ref="requestPanel" :is-leader="isLeader" @changed="loadPlan" />
+      <el-alert v-if="!isLeader" title="新增和删除须经组长审核；普通编辑及状态更新可直接保存。" type="info" :closable="false" />
+      <TaskBulk v-if="current" :ids="selected" :tasks="current.tasks" :is-leader="isLeader" :roles="ROLES" @select="selected=$event" @changed="reloadAll" />
       <el-alert
         v-if="!current && !loading"
         type="info"
@@ -65,6 +68,10 @@
           </div>
           <div class="col-body">
             <div v-for="t in ms.tasks" :key="t.id" class="task-card">
+              <div class="task-state">
+                <el-checkbox v-model="selected" :value="t.id" :aria-label="'选择任务：'+t.title" />
+                <span :class="'state-'+t.status">{{ t.status==='blocked'?'❗':'●' }} {{ STATUS[t.status] }}</span>
+              </div>
               <div class="t-title">{{ t.title }}</div>
               <div class="t-desc" v-if="t.description">{{ t.description }}</div>
               <div class="t-meta">
@@ -134,6 +141,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, detail } from '../api'
 import { useAuthStore } from '../stores/auth'
+import TaskRequests from '../components/TaskRequests.vue'
+import TaskBulk from '../components/TaskBulk.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -155,6 +164,9 @@ const latestTaskBookId = ref(null)
 const dlgVisible = ref(false)
 const editing = ref(null)
 const form = ref({ milestone: '', title: '', description: '', role_tag: null, due_date: null })
+const selected = ref([])
+const requestPanel = ref(null)
+async function reloadAll() { await loadPlan(); await requestPanel.value?.load() }
 
 const board = computed(() => {
   if (!current.value) return []
@@ -178,6 +190,7 @@ async function loadPlan(keepVersion = true) {
   try {
     const { data } = await api.getPlan(keepVersion ? viewVersion.value : null)
     current.value = data.current
+    selected.value = []
     versions.value = data.versions
     if (!viewVersion.value && data.current) viewVersion.value = data.current.version
   } catch (e) {
@@ -227,6 +240,10 @@ async function changeStatus(t, status) {
 }
 
 function openAdd(milestone) {
+  if (current.value && current.value.version !== Math.max(...versions.value.map(v=>v.version))) {
+    ElMessage.warning('请切换到最新规划版本后新增任务')
+    return
+  }
   editing.value = null
   form.value = { milestone: milestone || '', title: '', description: '', role_tag: null, due_date: null }
   dlgVisible.value = true
@@ -254,10 +271,12 @@ async function saveTask() {
     if (editing.value) {
       await api.patchTask(editing.value.id, { ...form.value })
     } else {
-      await api.createTask({ ...form.value })
+      const {data} = await api.createTask({ ...form.value })
+      ElMessage.success(data.pending ? '新增申请已提交，组长审核后生效' : '任务已新增')
     }
     dlgVisible.value = false
     await loadPlan()
+    await requestPanel.value?.load()
   } catch (e) {
     ElMessage.error(detail(e, '保存失败'))
   } finally {
@@ -267,8 +286,10 @@ async function saveTask() {
 
 async function removeTask(t) {
   try {
-    await api.deleteTask(t.id)
+    const {data} = await api.deleteTask(t.id)
+    ElMessage.success(data.pending ? '删除申请已提交，审核前保留任务' : '任务已删除')
     await loadPlan()
+    await requestPanel.value?.load()
   } catch (e) {
     ElMessage.error(detail(e, '删除失败'))
   }
@@ -311,4 +332,6 @@ onMounted(() => {
 .add-btn { width: 100%; border-style: dashed; }
 .done-summary { margin-top: 8px; font-size: 13px; color: #606266; }
 .empty-actions { margin-top: 14px; }
+.task-state { display:flex;align-items:center;justify-content:space-between;font-size:12px }
+.state-todo,.state-blocked {color:#c63232}.state-doing {color:#a96800}.state-done {color:#238343}
 </style>

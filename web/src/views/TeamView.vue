@@ -75,7 +75,15 @@
           课题任务书
           <span class="header-hint">组长录入；全组可回看历史版本</span>
         </template>
-        <template v-if="isLeader">
+        <div v-if="taskBooks.length" class="tb-content" v-html="render(taskBooks[0].content)"></div>
+        <p v-if="taskBooks.length">当前版本 v{{ taskBooks[0].version }} · {{ taskBooks[0].title }}</p>
+        <el-button v-if="isLeader && !editingTb" type="primary" @click="beginEdit">
+          {{ taskBooks.length ? '修改 / 提交新版本' : '录入任务书' }}
+        </el-button>
+        <template v-if="isLeader && editingTb">
+          <p>粘贴正文或导入 PDF / DOCX / Markdown / TXT，预览校正后确认保存。最大 10 MB、20000 字符；扫描件需先识别文字，原文件不保留。</p>
+          <input type="file" accept=".pdf,.docx,.md,.txt" aria-label="导入任务书文件" :disabled="importing" @change="importFile" />
+          <p v-if="importing">正在解析文件…</p>
           <el-input v-model="tbTitle" placeholder="课题名称" style="margin-bottom: 8px" />
           <el-input
             v-model="tbContent"
@@ -88,6 +96,8 @@
               {{ taskBooks.length ? '提交新版本' : '录入任务书' }}
             </el-button>
             <span class="header-hint">提交将产生 v{{ (taskBooks[0]?.version || 0) + 1 }}，旧版本保留可回看</span>
+            <el-button @click="editingTb=false">取消编辑</el-button>
+            <el-button @click="previewImport">预览正文</el-button>
           </div>
         </template>
         <el-empty v-if="!taskBooks.length" description="暂无任务书" :image-size="50" />
@@ -119,6 +129,7 @@ import MarkdownIt from 'markdown-it'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, detail } from '../api'
+import { workflows } from '../api/workflows'
 import { useAuthStore } from '../stores/auth'
 import ProjectSetup from '../components/ProjectSetup.vue'
 
@@ -139,6 +150,31 @@ const savingTb = ref(false)
 const taskBooks = ref([])
 const viewTb = ref(null)
 const tbDlgVisible = ref(false)
+const editingTb = ref(false)
+const importing = ref(false)
+
+function beginEdit() {
+  tbTitle.value = taskBooks.value[0]?.title || ''
+  tbContent.value = taskBooks.value[0]?.content || ''
+  editingTb.value = true
+}
+function previewImport() {
+  viewTb.value = { version: '草稿', title: tbTitle.value, content: tbContent.value }
+  tbDlgVisible.value = true
+}
+async function importFile(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  importing.value = true
+  try {
+    const { data } = await workflows.importDocument(file)
+    tbTitle.value = data.title
+    tbContent.value = data.content
+    ElMessage.success('正文已提取，请校正并确认保存')
+    previewImport()
+  } catch (e) { ElMessage.error(detail(e, '导入失败，原有草稿已保留')) }
+  finally { importing.value = false; event.target.value = '' }
+}
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 const render = (text) => md.render(text || '')
@@ -160,6 +196,7 @@ onMounted(async () => {
     }
     const tbResp = await api.listTaskBooks()
     taskBooks.value = tbResp.data.items
+    editingTb.value = false
     isLeader.value = isLeader.value || tbResp.data.is_leader
   } catch (e) {
     ElMessage.error(detail(e, '数据加载失败'))
@@ -192,6 +229,7 @@ async function saveTaskBook() {
   try {
     await api.createTaskBook({ title: tbTitle.value.trim(), content: tbContent.value })
     ElMessage.success('任务书已录入')
+    editingTb.value = false
     tbTitle.value = ''
     tbContent.value = ''
     const tbResp = await api.listTaskBooks()

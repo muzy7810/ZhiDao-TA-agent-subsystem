@@ -40,6 +40,14 @@ print("\n[1] 认证与 RBAC")
 r = client.post("/api/v1/auth/login", json={"username": "admin", "password": "Admin@123456"})
 check("管理员登录", r.status_code == 200)
 check("首登强制改密标记", r.json()["must_change_password"] is True)
+# Legacy fixtures exercise business permissions separately; the workflow suite verifies
+# the full first-login password gate using actual HTTP password changes.
+from app.database import SessionLocal  # noqa: E402
+from app.models import User as FixtureUser  # noqa: E402
+
+with SessionLocal() as fixture_db:
+    fixture_db.query(FixtureUser).update({"must_change_password": False})
+    fixture_db.commit()
 r = client.post("/api/v1/auth/login", json={"username": "stu101", "password": "wrong"})
 check("错误密码拒绝", r.status_code == 401)
 r = client.post("/api/v1/auth/login", json={"username": "stu101", "password": "Stu@1234"})
@@ -197,8 +205,8 @@ _db.close()
 check("学生调导入接口 403", client.post(
     "/api/v1/teams/import", headers=H, files=files_again).status_code == 403)
 check("管理员可读组列表", client.get("/api/v1/teams", headers=Hadm).status_code == 200)
-check("管理员导入 403（不代行业务）", client.post(
-    "/api/v1/teams/import", headers=Hadm, files=files_again).status_code == 403)
+check("管理员可批量导入账号和课题组", client.post(
+    "/api/v1/teams/import", headers=Hadm, files=files_again).status_code == 200)
 
 
 print("\n[5] 任务书与研究规划")
@@ -299,9 +307,11 @@ r = client.post(
     "/api/v1/plan/tasks", headers=H4,
     json={"milestone": "W4 联调与结题", "title": "补充接口测试", "description": "", "role_tag": "测试"},
 )
-check("组员手动建任务", r.status_code == 200 and r.json()["status"] == "todo"
-      and r.json()["role_tag"] == "test")
-task_id = r.json()["id"]
+check("组员新增提交申请", r.status_code == 200 and r.json()["pending"])
+request_id = r.json()["request_id"]
+r = client.post(f"/api/v1/plan/requests/{request_id}/review", headers=H, json={"decision": "approved"})
+check("组长通过新增申请", r.status_code == 200 and r.json()["status"] == "approved")
+task_id = client.get("/api/v1/plan", headers=H).json()["current"]["tasks"][-1]["id"]
 
 r = client.patch(f"/api/v1/plan/tasks/{task_id}", headers=H, json={"status": "doing"})
 check("状态流转 doing", r.status_code == 200 and r.json()["status"] == "doing")
@@ -317,6 +327,10 @@ r = client.get("/api/v1/plan", headers=H)
 n_before = len(r.json()["current"]["tasks"])
 r = client.delete(f"/api/v1/plan/tasks/{task_id}", headers=H4)
 check("组员删任务", r.status_code == 200)
+request_id = r.json()["request_id"]
+r = client.get("/api/v1/plan", headers=H)
+check("审核前删除不生效", len(r.json()["current"]["tasks"]) == n_before)
+client.post(f"/api/v1/plan/requests/{request_id}/review", headers=H, json={"decision": "approved"})
 r = client.get("/api/v1/plan", headers=H)
 check("删除后任务数 -1", len(r.json()["current"]["tasks"]) == n_before - 1)
 
@@ -673,7 +687,7 @@ check("LLM 累计与按日聚合（含会诊段）", data["llm_total"]["calls"] 
       and all(d["calls"] >= 1 for d in data["llm_daily"]), str(data["llm_total"]))
 check("用户数与角色分布", data["users"]["total"] >= 8 and data["users"]["by_role"].get("student", 0) >= 7,
       str(data["users"]))
-check("存储概况覆盖 15 张表", len(data["storage"]) == 15
+check("存储概况覆盖 16 张表", len(data["storage"]) == 16
       and {s["table"] for s in data["storage"]} >= {"user", "chat_message", "agent_persona_history"})
 storage_map = {s["table"]: s["rows"] for s in data["storage"]}
 check("用户表行数与统计口径一致", storage_map["user"] == data["users"]["total"])

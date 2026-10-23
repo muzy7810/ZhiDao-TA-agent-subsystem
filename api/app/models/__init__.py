@@ -15,3 +15,4 @@ from app.models.models import (  # noqa: F401
     TeamMember,
     User,
 )
+from app.models.task_request import TaskRequest  # noqa: F401

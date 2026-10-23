@@ -20,7 +20,10 @@ http.interceptors.response.use(
   },
 )
 
-const detail = (e, fallback) => e?.response?.data?.detail || fallback
+const detail = (e, fallback) => {
+  const value = e?.response?.data?.detail
+  return typeof value === 'string' ? value : (Array.isArray(value) ? '请检查输入内容、长度与必填字段' : fallback)
+}
 
 export const api = {
   login: (data) => http.post('/auth/login', data),

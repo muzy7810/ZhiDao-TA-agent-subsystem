@@ -90,6 +90,7 @@ async def run_chat(
     body_message: str,
     session_id: int | None,
     forced_role: str | None,
+    source_override: str | None = None,
 ) -> AsyncIterator[str]:
     """完整的单轮对话编排，产出 SSE 事件流。"""
     # 1. 会话：新建或校验归属
@@ -142,6 +143,8 @@ async def run_chat(
         logger.warning("路由失败，降级默认角色 session=%s", session.id, exc_info=True)
         role_code, route_source = "backend", "fallback"
 
+    if source_override:
+        route_source = source_override
     persona = get_persona(db, role_code)
     if persona is None:  # 兜底：人设缺失时用通用提示词
         persona = AgentPersona(
@@ -241,7 +244,13 @@ async def run_consult(
         persona = get_persona(db, role_code)
         if persona is None:  # 兜底：人设缺失时用通用提示词
             persona = AgentPersona(role_code=role_code, role_name=role_code, system_prompt="你是一位研发指导专家。")
-        prepared.append((persona, build_messages(db, team, persona, session, body_message)))
+        messages = build_messages(db, team, persona, session, body_message)
+        messages.insert(1, {"role": "system", "content": (
+            f"这是多角色会诊中的独立回答段。你当前仅担任{persona.role_name}，"
+            "只从自己的专业视角作答，不扮演其他角色或按组员分段。"
+            "其他专家会独立回答，调度者最后汇总；请遵守用户要求的篇幅。"
+        )})
+        prepared.append((persona, messages))
 
     def _summary_messages(answers: list[tuple[str, str]]) -> list[dict]:
         persona = get_persona(db, "dispatcher")

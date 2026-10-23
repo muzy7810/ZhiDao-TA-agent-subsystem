@@ -28,6 +28,7 @@ const routes = [
       { path: 'personas', component: () => import('../views/PersonaAdmin.vue'), meta: { roles: ['ta', 'teacher'] } },
       { path: 'manage', component: () => import('../views/Manage.vue') },
       { path: 'stats', component: () => import('../views/AdminStats.vue'), meta: { roles: ['admin'] } },
+      { path: 'users', component: () => import('../views/AdminUsers.vue'), meta: { roles: ['admin'] } },
     ],
   },
   { path: '/chat', component: () => import('../views/Chat.vue'), meta: { roles: ['student'] } },
@@ -43,6 +44,8 @@ router.beforeEach((to) => {
   const token = localStorage.getItem('token')
   if (!to.meta.public && !token) return '/login'
   const role = currentUser()?.role
+  if (token && localStorage.getItem('mustChangePassword') === '1' && to.path !== '/login') return '/login'
+  if (to.path === '/login' && localStorage.getItem('mustChangePassword') === '1') return true
   if (to.path === '/login' && token) return homeFor(role)
   if (to.meta.roles && (!role || !to.meta.roles.includes(role))) return homeFor(role)
 })

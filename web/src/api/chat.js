@@ -53,7 +53,8 @@ export async function streamChat(body, handlers = {}) {
       } catch {
         continue
       }
-      if (event === 'meta') handlers.onMeta?.(payload)
+      if (event === 'notice') handlers.onNotice?.(payload)
+      else if (event === 'meta') handlers.onMeta?.(payload)
       else if (event === 'segment') handlers.onSegment?.(payload)
       else if (event === 'delta') handlers.onDelta?.(payload.content)
       else if (event === 'done') handlers.onDone?.(payload)
