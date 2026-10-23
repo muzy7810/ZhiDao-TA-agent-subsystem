@@ -14,6 +14,7 @@
     </el-header>
 
     <el-main v-loading="loading">
+      <ProjectSetup v-if="myTeam" :team-id="myTeam.id" :is-leader="isLeader" :name="myTeam.name" @saved="reloadTaskBooks" />
       <el-card class="card" shadow="never">
         <template #header>组信息</template>
         <template v-if="myTeam">
@@ -130,6 +131,7 @@ import { useRouter } from 'vue-router'
 import { api, detail } from '../api'
 import { workflows } from '../api/workflows'
 import { useAuthStore } from '../stores/auth'
+import ProjectSetup from '../components/ProjectSetup.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -215,6 +217,11 @@ async function saveTags() {
   } finally {
     savingTags.value = false
   }
+}
+
+async function reloadTaskBooks() {
+  try { taskBooks.value = (await api.listTaskBooks()).data.items }
+  catch(e) { ElMessage.error(detail(e, '项目书列表刷新失败')) }
 }
 
 async function saveTaskBook() {

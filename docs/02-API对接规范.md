@@ -144,3 +144,14 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 SSE 新增 `notice` 事件，形如 `{"roles":["backend","frontend"],"mismatch":false,"reason":"…"}`。自动每轮判断，单领域走单角色（route.source=auto）；跨领域 2–4 个角色复用 consult 分段、调度者汇总及逐段历史。手动选择仍有最终决定权，错配提醒允许保留或使用推荐；FAQ 单角色命中仍直接返回、不调用分类器。没有可用角色时清晰报错，分类失败按上轮启用角色/后端/其他启用角色降级。
 
 文件导入不保存原文件、不是 OCR；扫描 PDF、加密/损坏文件、旧 DOC、超长内容均明确报错，不截断或自动生成版本。界面先展示任务书正文，再展开编辑。
+
+## 2026-10-23 源码与项目基线集成
+
+- `POST /progress/{team_id}/archives`：本组学生上传ZIP（50MB），返回201及id、filename、sha256、source_files、total_source_lines、net_lines_delta、uploaded_at。
+- `PUT /progress/{team_id}/schedule`：仅组长，`{start_date: YYYY-MM-DD, total_days: 1..3650整数}`；工期不能改写旧快照。
+- `POST /taskbooks/upload`：组长multipart文件、title、start_date、total_days，原子创建项目书新版本与工期，返回来源哈希，原文件不保留。
+- `POST /progress/{team_id}/refresh`：使用最新ZIP、任务书和规划生成快照；无ZIP400；模型不可用返回200规则快照及warning。
+- `GET /progress/{team_id}`：增加archive、schedule、is_leader；快照增加trigger，metrics含rule、model、evidence、next_steps、assessment_mode。旧快照兼容。
+- `GET /progress/{team_id}/model`、`POST /progress/{team_id}/model/test`：本组模型状态和固定文字连通测试，不传项目资料。
+- 旧`POST /progress/{team_id}/repo`保留迁移提示，返回400；ZIP上传次数不计作Git提交数。
+- 非学生修改403，跨组404，超大ZIP413；损坏文件400。规则估计不等于功能验收。

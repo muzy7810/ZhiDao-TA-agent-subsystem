@@ -8,6 +8,8 @@ class TaskBookIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     title: str = Field(min_length=1, max_length=200)
     content: str = Field(min_length=1, max_length=20000)
+    start_date: date | None = None
+    total_days: int | None = Field(default=None, ge=1, le=3650, strict=True)
 
 
 class PlanGenerateIn(BaseModel):

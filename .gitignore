@@ -1,4 +1,8 @@
 .env
+.env.*
+!.env.example
+!.env.prod.example
+.local-transfer/
 __pycache__/
 *.pyc
 .venv/
