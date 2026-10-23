@@ -1,6 +1,12 @@
 """Admin account lifecycle. Preserve referenced users and audit every change."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import io
+import zipfile
+
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook, load_workbook
+from pydantic import ValidationError
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -24,6 +30,73 @@ def out(u):
 
 def log(db, actor, action, target, detail=None):
     db.add(OperationLog(user_id=actor.id, action=action, target=f"user:{target.id}", detail=detail))
+
+
+@router.get("/users/import-template")
+def account_template(actor: User = Depends(admin_only)):
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["账号", "姓名", "角色", "初始密码"])
+    notes = book.create_sheet("说明")
+    notes.append(["角色填写 student / ta / teacher / admin；密码8至128字符；账号按文本填写。"])
+    notes.append(["仅新建账号，不调整课题组。最多500行，任一行错误则整批不保存。首次登录须改密。"])
+    stream = io.BytesIO()
+    book.save(stream)
+    stream.seek(0)
+    return StreamingResponse(stream, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="accounts.xlsx"'})
+
+
+@router.post("/users/import")
+def import_accounts(file: UploadFile, actor: User = Depends(admin_only), db: Session = Depends(get_db)):
+    """独立账号批量导入：整批校验后原子新建，不改组、角色或既有密码。"""
+    try:
+        raw = file.file.read(2 * 1024 * 1024 + 1)
+        if not raw or len(raw) > 2 * 1024 * 1024 or not (file.filename or "").lower().endswith(".xlsx"):
+            raise HTTPException(400, "请选择不超过2MB的.xlsx账号表格")
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            if len(archive.infolist()) > 2000 or sum(e.file_size for e in archive.infolist()) > 20 * 1024 * 1024:
+                raise HTTPException(400, "表格展开内容过大，请拆分导入")
+        book = load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "表格损坏或格式不支持，请重新下载模板") from None
+    finally:
+        file.file.close()
+    parsed, seen, errors = [], set(), []
+    try:
+        rows = book.active.iter_rows(values_only=True)
+        if tuple(next(rows, ())) != ("账号", "姓名", "角色", "初始密码"):
+            raise HTTPException(400, "表头需依次为：账号、姓名、角色、初始密码")
+        for number, values in enumerate(rows, 2):
+            if number > 501:
+                raise HTTPException(400, "一次最多导入500行")
+            if not any(v is not None for v in values):
+                continue
+            try:
+                if len(values) != 4 or not all(isinstance(v, str) and not v.startswith("=") for v in values):
+                    raise ValueError()
+                body = AccountCreate(username=values[0], real_name=values[1], role=values[2].strip(), password=values[3])
+                if body.username in seen or db.query(User.id).filter_by(username=body.username).first():
+                    errors.append(f"第{number}行账号重复或已存在")
+                seen.add(body.username)
+                parsed.append(body)
+            except (ValueError, ValidationError):
+                errors.append(f"第{number}行无效：按文本填写账号、姓名、角色及8至128字符初始密码")
+        if errors or not parsed:
+            raise HTTPException(400, "；".join(errors[:20]) if errors else "表格没有账号数据")
+        for body in parsed:
+            db.add(User(username=body.username, real_name=body.real_name, role=body.role,
+                        password_hash=hash_password(body.password), must_change_password=True))
+        db.add(OperationLog(user_id=actor.id, action="account_import", target="users", detail={"created": len(parsed)}))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "账号已被其他操作创建，请刷新后重试") from None
+    finally:
+        book.close()
+    return {"created": len(parsed)}
 
 
 @router.get("/users")
@@ -132,9 +205,14 @@ def reset(
 
 @router.get("/logs")
 def logs(
-    page: int = Query(1, ge=1), actor: User = Depends(admin_only), db: Session = Depends(get_db)
+    page: int = Query(1, ge=1), action: str = "", user_id: int | None = None,
+    actor: User = Depends(admin_only), db: Session = Depends(get_db)
 ):
     rows = db.query(OperationLog)
+    if action:
+        rows = rows.filter(OperationLog.action.contains(action, autoescape=True))
+    if user_id is not None:
+        rows = rows.filter(OperationLog.user_id == user_id)
     return {
         "total": rows.count(),
         "items": [

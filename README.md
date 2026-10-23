@@ -106,6 +106,8 @@ Excel 导入的新学生首登强制改密；种子演示学生不强制改密�
 ruff check api/app api/scripts
 python api/scripts/smoke_api.py
 python api/scripts/smoke_progress.py
+python api/scripts/smoke_workflows.py
+python api/scripts/smoke_roles.py
 ```
 
 前端在 `web` 目录执行：
@@ -115,7 +117,7 @@ npm ci
 npm run build
 ```
 
-CI 使用 Python 3.11 / Node.js 20，运行后端 lint、两组 SQLite 冒烟和前端构建。冒烟不要求 PostgreSQL 或真实 LLM Key，不能替代真实 AI 服务、生产 Compose 或真机交互验收。历史部署与演示记录见 docs/09、docs/10；以对应提交和环境为准。
+CI 使用 Python 3.11 / Node.js 20，运行后端 lint、四组 SQLite 冒烟、PostgreSQL 隔离迁移检查和前端构建。SQLite 冒烟不要求 PostgreSQL 或真实 LLM Key，不能替代真实 AI 服务、生产 Compose 或真机交互验收。历史部署与演示记录见 docs/09、docs/10；以对应提交和环境为准。
 
 ## 团队协作（新成员从这里开始）
 
@@ -143,3 +145,8 @@ CI 使用 Python 3.11 / Node.js 20，运行后端 lint、两组 SQLite 冒烟和
 | [docs/14-P0联调审核准备](docs/14-P0联调审核准备.md) | 等待期分工、规格疑点与联调验收场景（待审，不替代 docs/06） |
 
 协作采用文档分支 → PR → 检查与审核 → squash 合入 main；CI 通过作为合并前提。测试数量是历史基线，不视为本次更新的实跑结果。
+
+
+## 当前角色职责（2026-10-23）
+
+教师负责全班总览、共性问题统计与教学编组；助教负责所带组指导、FAQ审核和人设试问；管理员负责账号、审计与服务用量。教师/助教的课题组详情只读，学生继续维护本组基线与任务。详细边界和当前验收记录见[docs/17](docs/17-各端职责与验收.md)，进度交付理解见[docs/16](docs/16-进度交付集成记录.md)。

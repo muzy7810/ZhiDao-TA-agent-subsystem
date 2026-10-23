@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_teaching_team
 from app.database import get_db
 from app.models import ProgressSnapshot, Team, TeamMember, User
 
@@ -11,11 +11,11 @@ dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 @dashboard_router.get("/teams")
 def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """组进度汇总：teacher/admin 全量、ta 所带组、student 403。
+    """组进度汇总：teacher 全量、ta 所带组，其他角色403。
 
-    health：green ≥60 / yellow 20-59 / red <20 / none 无快照（未绑仓库≠落后）。
+    health：green ≥60 / yellow 20-59 / red <20 / none 无快照（没有快照不等于落后）。
     """
-    if user.role in ("teacher", "admin"):
+    if user.role == "teacher":
         teams = db.query(Team).order_by(Team.team_no).all()
     elif user.role == "ta":
         teams = db.query(Team).filter(Team.ta_id == user.id).order_by(Team.team_no).all()
@@ -45,11 +45,28 @@ def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depend
                 "id": t.id,
                 "team_no": t.team_no,
                 "name": t.name,
+                "ta_name": db.get(User, t.ta_id).real_name if t.ta_id and db.get(User, t.ta_id) else None,
                 "member_count": member_count,
                 "stage": snap.stage if snap else None,
                 "progress_pct": pct,
-                "snapshot_at": snap.snapshot_at.isoformat() if snap else None,
+                "snapshot_at": snap.snapshot_at.isoformat() + "Z" if snap else None,
                 "health": health,
             }
         )
     return items
+
+
+@dashboard_router.get("/teams/{team_id}")
+def teaching_detail(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """只读教学过程资料，不查询或返回会话正文与源码归档存储位置。"""
+    from app.api.plans import _current_plan, _plan_out, _taskbook_out
+    from app.api.progress import _snapshot_out
+    from app.models import PlanTask, TaskBook
+
+    team = get_teaching_team(db, user, team_id)
+    books = db.query(TaskBook).filter_by(team_id=team.id).order_by(TaskBook.version.desc()).all()
+    plan = _current_plan(db, team.id)
+    tasks = db.query(PlanTask).filter_by(plan_id=plan.id).order_by(PlanTask.sort_order, PlanTask.id).all() if plan else []
+    history = db.query(ProgressSnapshot).filter_by(team_id=team.id).order_by(ProgressSnapshot.id.desc()).limit(30).all()
+    return {"team_no": team.team_no, "name": team.name, "taskbooks": [_taskbook_out(b) for b in books],
+            "plan": _plan_out(plan, tasks) if plan else None, "history": [_snapshot_out(s) for s in history]}

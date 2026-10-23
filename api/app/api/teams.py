@@ -29,7 +29,7 @@ class GroupImportError(Exception):
 
 
 @router.get("/import-template")
-def download_template(user: User = Depends(require_roles("teacher", "ta", "admin"))):
+def download_template(user: User = Depends(require_roles("teacher"))):
     """下载导入模板：表头 + 示例 + 说明 sheet。"""
     wb = Workbook()
     ws = wb.active
@@ -59,7 +59,7 @@ def download_template(user: User = Depends(require_roles("teacher", "ta", "admin
 async def import_teams(
     file: UploadFile,
     request: Request,
-    user: User = Depends(require_roles("teacher", "ta", "admin")),
+    user: User = Depends(require_roles("teacher")),
     db: Session = Depends(get_db),
 ):
     """Excel 批量建组。组号已存在 = 更新该组（名单以本次为准，保留已有技能标签）。"""
@@ -69,7 +69,7 @@ async def import_teams(
     groups, errors, warnings, skipped_team_nos = parse_workbook(data)
     total_teams = len(groups) + len(set(skipped_team_nos))  # 文件中尝试导入的全部组
 
-    ta_candidates = db.query(User).filter(User.role.in_(["ta", "teacher", "admin"])).all()
+    ta_candidates = db.query(User).filter(User.role.in_(["ta", "teacher"]), User.status == "active").all()
     ta_map = {u.username: u for u in ta_candidates}
 
     created = updated = 0
@@ -159,8 +159,8 @@ def _apply_group(db: Session, g: dict, ta_map: dict, created_by: int) -> None:
 
 @router.get("")
 def list_teams(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """组列表：教师/管理员看全部（管理员只读），助教看所带组。"""
-    if user.role in ("teacher", "admin"):
+    """组列表：教师看全部，助教看所带组，其他角色403。"""
+    if user.role == "teacher":
         teams = db.query(Team).order_by(Team.team_no).all()
     elif user.role == "ta":
         teams = db.query(Team).filter(Team.ta_id == user.id).order_by(Team.team_no).all()

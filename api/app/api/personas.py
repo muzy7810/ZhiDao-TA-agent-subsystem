@@ -80,7 +80,7 @@ def _manage_out(db: Session, p: AgentPersona) -> dict:
 
 @router.get("/manage")
 def list_personas_manage(
-    user: User = Depends(require_roles("ta", "teacher")),
+    user: User = Depends(require_roles("ta")),
     db: Session = Depends(get_db),
 ):
     """人设卡管理列表：含 system_prompt、版本号与版本历史（助教端差异化核心）。"""
@@ -92,7 +92,7 @@ def list_personas_manage(
 def update_persona(
     role_code: str,
     body: PersonaPutIn,
-    user: User = Depends(require_roles("ta", "teacher")),
+    user: User = Depends(require_roles("ta")),
     db: Session = Depends(get_db),
 ):
     """保存人设卡产生新版本：补记旧版本快照（缺失时）→ 主表更新 → 记录新版本。"""
@@ -144,7 +144,7 @@ def update_persona(
 async def test_persona(
     role_code: str,
     body: PersonaTestIn,
-    user: User = Depends(require_roles("ta", "teacher")),
+    user: User = Depends(require_roles("ta")),
     db: Session = Depends(get_db),
 ):
     """试问调试：选定角色 + 测试问题即时返回回答；不落库（可传草稿 prompt 即时验证）。"""

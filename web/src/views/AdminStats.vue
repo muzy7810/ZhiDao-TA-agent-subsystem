@@ -1,6 +1,7 @@
 <template>
   <div>
-    <h3 class="page-title">用量统计（管理员）</h3>
+    <h2 class="page-title">服务与用量</h2><p class="scope">模型连接配置与系统运行统计。下方调用量按问答消息统计，不包含规划、快照、分类和试问等全部请求，不能作为供应商账单。</p>
+    <el-card shadow="never" style="margin:24px 0"><template #header>模型服务</template><p>{{ model?.local ? '本地服务' : '远程服务' }} · {{ model?.model || '状态未加载' }} · {{ model?.configured ? '已配置' : '未配置' }}</p><el-button :loading="testing" @click="probe">测试服务连接</el-button><p class="scope">测试仅发送固定验证文字。已配置状态不代表连接正常，实际响应以测试结果为准。</p></el-card>
 
     <el-row :gutter="14">
       <el-col :xs="12" :md="6">
@@ -82,10 +83,11 @@
 <script setup>
 import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
-import { detail } from '../api'
+import { http, detail } from '../api'
 import { getAdminStats } from '../api/admin'
 
-const stats = ref({})
+const stats = ref({}), model = ref(null), testing = ref(false)
+async function probe(){testing.value=true;try{ElMessage.success((await http.post('/admin/model/test')).data.detail)}catch(e){ElMessage.error(detail(e,'连接测试失败'))}finally{testing.value=false}}
 const loading = ref(false)
 
 const ROLE_LABEL = { student: '学生', ta: '助教', teacher: '教师', admin: '管理员' }
@@ -102,6 +104,7 @@ onMounted(async () => {
   try {
     const { data } = await getAdminStats()
     stats.value = data
+    model.value = (await http.get('/admin/model')).data
   } catch (e) {
     ElMessage.error(detail(e, '统计数据加载失败'))
   } finally {
@@ -111,6 +114,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.scope {color:#526176;line-height:1.8;font-size:13px}
 .page-title { margin: 4px 0 14px; }
 .stat-card { text-align: center; }
 .stat-num { font-size: 30px; font-weight: 700; color: #303133; }

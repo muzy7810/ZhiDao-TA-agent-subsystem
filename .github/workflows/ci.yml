@@ -9,6 +9,19 @@ jobs:
   backend:
     name: 后端（lint + 冒烟）
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-test-only
+          POSTGRES_DB: zhidao_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,6 +38,12 @@ jobs:
           python api/scripts/smoke_api.py
           python api/scripts/smoke_progress.py
           python api/scripts/smoke_workflows.py
+          python api/scripts/smoke_roles.py
+
+      - name: PostgreSQL 新库与历史版本迁移
+        env:
+          MIGRATION_TEST_URL: postgresql+psycopg://postgres:ci-test-only@127.0.0.1:5432/zhidao_test
+        run: python api/scripts/smoke_migrations_pg.py
 
   frontend:
     name: 前端（构建）

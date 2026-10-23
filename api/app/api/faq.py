@@ -25,12 +25,17 @@ def _faq_out(f: CommonQuestion) -> dict:
     }
 
 
-def _get_managed_faq(db: Session, faq_id: int) -> CommonQuestion:
+def _get_managed_faq(db: Session, faq_id: int, user: User) -> CommonQuestion:
     """审核维护只针对已入库（confirmed/disabled）的 FAQ；候选走 confirm 接口。"""
-    faq = db.get(CommonQuestion, faq_id)
+    faq = db.query(CommonQuestion).filter(CommonQuestion.id == faq_id, _candidate_scope(db, user)).first()
     if faq is None or faq.status == "candidate":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "FAQ 不存在")
     return faq
+
+
+def _candidate_scope(db, user):
+    team_ids = [t.id for t in db.query(Team).filter(Team.ta_id == user.id).all()]
+    return (CommonQuestion.team_id.in_(team_ids)) | (CommonQuestion.team_id.is_(None))
 
 
 @faq_router.get("")
@@ -56,18 +61,16 @@ def search_faq(
 
 
 @faq_router.get("/stats")
-def faq_stats(user: User = Depends(require_roles("ta", "teacher", "admin")), db: Session = Depends(get_db)):
+def faq_stats(user: User = Depends(require_roles("ta", "teacher")), db: Session = Depends(get_db)):
     """FAQ 统计（按角色分流）：
 
-    - teacher/admin：全局热点（频次排行 + 标签分布 + 总数），共性堵点视角
+    - teacher：全局热点（频次排行 + 标签分布 + 总数），共性堵点视角
     - ta：所带组跟进指标（候选待审数 + 今日入库数；FAQ 为全局共性沉淀，候选队列全组通用）
     """
     if user.role == "ta":
         team_ids = [t.id for t in db.query(Team).filter(Team.ta_id == user.id).all()]
         cand_q = db.query(CommonQuestion).filter(CommonQuestion.status == "candidate")
-        if team_ids:
-            # 候选沉淀为全局共性（team_id=None），但按所属关系取并集口径，避免他组专属候选误入
-            cand_q = cand_q.filter((CommonQuestion.team_id.in_(team_ids)) | (CommonQuestion.team_id.is_(None)))
+        cand_q = cand_q.filter(_candidate_scope(db, user))
         candidate_pending = cand_q.count()
         today_start = datetime.datetime.combine(datetime.date.today(), datetime.time.min)
         today_confirmed = (
@@ -101,11 +104,11 @@ def faq_stats(user: User = Depends(require_roles("ta", "teacher", "admin")), db:
 
 
 @faq_router.get("/candidates")
-def list_candidates(user: User = Depends(require_roles("ta", "teacher")), db: Session = Depends(get_db)):
+def list_candidates(user: User = Depends(require_roles("ta")), db: Session = Depends(get_db)):
     """候选审核队列（按频次降序）。"""
     rows = (
         db.query(CommonQuestion)
-        .filter(CommonQuestion.status == "candidate")
+        .filter(CommonQuestion.status == "candidate", _candidate_scope(db, user))
         .order_by(CommonQuestion.frequency.desc())
         .all()
     )
@@ -115,10 +118,10 @@ def list_candidates(user: User = Depends(require_roles("ta", "teacher")), db: Se
 @faq_router.post("")
 def create_faq(
     body: FaqCreateIn,
-    user: User = Depends(require_roles("ta", "teacher")),
+    user: User = Depends(require_roles("ta")),
     db: Session = Depends(get_db),
 ):
-    """助教/教师手动创建已入库 FAQ。"""
+    """助教手动创建已入库 FAQ。"""
     faq = CommonQuestion(
         team_id=None,
         question=body.question,
@@ -137,11 +140,11 @@ def create_faq(
 def confirm_faq(
     faq_id: int,
     body: FaqConfirmIn,
-    user: User = Depends(require_roles("ta", "teacher")),
+    user: User = Depends(require_roles("ta")),
     db: Session = Depends(get_db),
 ):
     """候选 FAQ 编辑标准问法与答案后入库。"""
-    faq = db.get(CommonQuestion, faq_id)
+    faq = db.query(CommonQuestion).filter(CommonQuestion.id == faq_id, _candidate_scope(db, user)).first()
     if faq is None or faq.status != "candidate":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "候选 FAQ 不存在")
     faq.question = body.question
@@ -157,11 +160,11 @@ def confirm_faq(
 def patch_faq(
     faq_id: int,
     body: FaqPatchIn,
-    user: User = Depends(require_roles("ta", "teacher")),
+    user: User = Depends(require_roles("ta")),
     db: Session = Depends(get_db),
 ):
     """编辑 / 停用 / 启用已入库 FAQ（停用后不再参与命中）。"""
-    faq = _get_managed_faq(db, faq_id)
+    faq = _get_managed_faq(db, faq_id, user)
     for field in ("question", "answer", "tags", "status"):
         value = getattr(body, field)
         if value is not None:
