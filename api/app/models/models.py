@@ -57,6 +57,8 @@ class Team(TimestampMixin, Base):
     ta_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("user.id"), nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     repo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)  # 组内共享 Git 仓库地址
+    project_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    project_total_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class TeamMember(TimestampMixin, Base):
@@ -81,6 +83,7 @@ class TaskBook(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     file_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
 
@@ -179,6 +182,20 @@ class PlanTask(TimestampMixin, Base):
 
 
 # ---------------------------------------------------------------- 进度感知（V0.2 接业务）
+
+
+class SourceArchive(Base):
+    __tablename__ = "source_archive"
+
+    id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
+    team_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("team.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(200))
+    storage_key: Mapped[str] = mapped_column(String(100), unique=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("user.id"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    features: Mapped[dict] = mapped_column(JSON)
+    net_lines_delta: Mapped[int] = mapped_column(Integer)
 
 
 class ProgressSnapshot(Base):

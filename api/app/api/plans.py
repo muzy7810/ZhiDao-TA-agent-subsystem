@@ -1,8 +1,10 @@
 """任务书版本、研究规划与看板任务接口。"""
 import datetime
 import logging
+import math
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -10,8 +12,10 @@ from app.api.deps import get_current_user, get_student_team
 from app.database import get_db
 from app.models import PlanTask, ResearchPlan, TaskBook, Team, TeamMember, User
 from app.schemas.plans import PlanGenerateIn, PlanTaskIn, PlanTaskPatch, TaskBookIn
+from app.schemas.progress import ScheduleIn
 from app.services import plan_generator
 from app.services.llm_gateway import LLMError
+from app.services.taskbook_files import MAX_BYTES, extract_taskbook
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,7 @@ def _taskbook_out(tb: TaskBook) -> dict:
         "title": tb.title,
         "content": tb.content,
         "version": tb.version,
+        "source_metadata": tb.source_metadata,
         "created_at": tb.created_at.isoformat(),
     }
 
@@ -93,8 +98,51 @@ def create_task_book(
     """组长录入/重新录入任务书（新版本纯新增行，旧版本保留）。"""
     team = get_student_team(db, user)
     _leader_only(db, user)
+    db.query(Team).filter(Team.id == team.id).with_for_update().one()
+    if body.start_date is not None or body.total_days is not None:
+        try:
+            schedule = ScheduleIn(start_date=body.start_date, total_days=body.total_days)
+        except ValidationError:
+            raise HTTPException(400, "请同时填写有效开始日期和1至3650的整数总天数")
+        team.project_start_date, team.project_total_days = schedule.start_date, schedule.total_days
     last = db.query(func.max(TaskBook.version)).filter(TaskBook.team_id == team.id).scalar() or 0
     tb = TaskBook(team_id=team.id, title=body.title, content=body.content, version=last + 1)
+    db.add(tb)
+    db.commit()
+    db.refresh(tb)
+    return _taskbook_out(tb)
+
+
+@taskbooks_router.post("/upload")
+def upload_taskbook(
+    file: UploadFile = File(...),
+    title: str = Form(...),
+    start_date: str = Form(...),
+    total_days: str = Form(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """创建项目基线：同一事务保存项目书新版本和工期，仅组长可写。"""
+    team = get_student_team(db, user)
+    _leader_only(db, user)
+    try:
+        if not title.strip() or len(title.strip()) > 200:
+            raise ValueError("项目名称需为1至200字")
+        if not total_days.isdigit():
+            raise ValueError("总天数必须是1至3650的整数")
+        schedule = ScheduleIn(start_date=start_date, total_days=int(total_days))
+        text, metadata = extract_taskbook(file.filename, file.file.read(MAX_BYTES + 1))
+    except ValidationError:
+        raise HTTPException(400, "工期无效：请填写2000至2090年的开始日期和1至3650天")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    finally:
+        file.file.close()
+    db.query(Team).filter(Team.id == team.id).with_for_update().one()
+    last = db.query(func.max(TaskBook.version)).filter(TaskBook.team_id == team.id).scalar() or 0
+    tb = TaskBook(team_id=team.id, title=title.strip(), content=text, version=last + 1,
+                  source_metadata=metadata)
+    team.project_start_date, team.project_total_days = schedule.start_date, schedule.total_days
     db.add(tb)
     db.commit()
     db.refresh(tb)
@@ -200,7 +248,10 @@ async def generate_plan(
     )
 
     try:
-        milestones = await plan_generator.generate_plan(tb.title, tb.content, members_desc)
+        if team.project_total_days:
+            milestones = await plan_generator.generate_plan(tb.title, tb.content, members_desc, total_days=team.project_total_days)
+        else:
+            milestones = await plan_generator.generate_plan(tb.title, tb.content, members_desc)
     except plan_generator.PlanParseError:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "AI 生成失败（输出无法解析），请重试或手动创建任务")
     except LLMError as e:
@@ -223,7 +274,8 @@ async def generate_plan(
     db.add(plan)
     db.flush()
 
-    day = datetime.date.today()
+    day = team.project_start_date or datetime.date.today()
+    total_weight = sum(tk["suggest_days"] for ms in milestones for tk in ms["tasks"])
     running_days = 0
     for ms in milestones:
         for order, tk in enumerate(ms["tasks"], start=1):
@@ -236,7 +288,9 @@ async def generate_plan(
                     description=tk["description"],
                     role_tag=tk["role_tag"],
                     status="todo",
-                    due_date=day + datetime.timedelta(days=running_days),
+                    due_date=day + datetime.timedelta(days=(
+                        max(0, math.ceil(running_days / total_weight * team.project_total_days) - 1)
+                        if team.project_total_days else running_days)),
                     sort_order=order,
                 )
             )

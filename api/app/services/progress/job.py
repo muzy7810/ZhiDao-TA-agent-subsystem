@@ -1,0 +1,69 @@
+"""共享的单次分析与快照落库入口，供手动刷新和后续调度任务调用。"""
+from datetime import datetime, timedelta, timezone
+
+from app.config import settings
+from app.models import PlanTask, ProgressSnapshot, ResearchPlan, SourceArchive, TaskBook, Team
+from app.services.llm_gateway import chat_once
+from app.services.progress.evaluation import build_graph
+
+
+def archive_out(a):
+    return {"id": a.id, "filename": a.filename, "sha256": a.sha256,
+            "uploaded_at": a.uploaded_at.isoformat() + "Z", "net_lines_delta": a.net_lines_delta,
+            "source_files": a.features["source_files"], "total_source_lines": a.features["total_source_lines"]}
+
+
+async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None):
+    """调用方负责鉴权；每次调用使用独立Session，成功提交，异常由调用方回滚。
+
+    PostgreSQL行锁串行化同组分析；调度器应在本入口之外处理同日去重。
+    chat仅用于注入现有网关或离线测试，不新建独立模型通道。
+    """
+    if trigger not in {"manual", "scheduled"}:
+        raise ValueError("不支持的快照触发方式")
+    team = db.query(Team).filter(Team.id == team.id).populate_existing().with_for_update(nowait=True).one()
+    archive = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
+    if not archive:
+        raise ValueError("请先上传本地源码ZIP")
+    plan = db.query(ResearchPlan).filter(ResearchPlan.team_id == team.id).order_by(ResearchPlan.version.desc()).first()
+    tasks = db.query(PlanTask).filter(PlanTask.plan_id == plan.id).order_by(PlanTask.id).all() if plan else []
+    book = db.query(TaskBook).filter(TaskBook.team_id == team.id).order_by(TaskBook.version.desc()).first()
+    now = datetime.now(timezone.utc)
+    recent = db.query(SourceArchive).filter(SourceArchive.team_id == team.id,
+        SourceArchive.uploaded_at >= (now - timedelta(days=7)).replace(tzinfo=None),
+        SourceArchive.uploaded_at <= now.replace(tzinfo=None)).all()
+    features = {k: v for k, v in archive.features.items() if k != "manifest"}
+    features["tree"] = features["tree"][:100]
+    # Bound the combined filename context for locally hosted small models.
+    features["tree"] = [p[:200] for p in features["tree"]]
+    task_data = [{"id": t.id, "title": t.title, "status": t.status, "description": t.description,
+                  "milestone": t.milestone, "due_date": t.due_date.isoformat() if t.due_date else None} for t in tasks]
+    task_progress = sum(t.status == "done" for t in tasks) / len(tasks) if tasks else None
+    taskbook = {"id": book.id, "version": book.version, "title": book.title, "content": book.content,
+                "source_metadata": book.source_metadata} if book else None
+    result = (await build_graph(chat or chat_once).ainvoke({"features": features, "tasks": task_data,
+        "task_progress": task_progress, "taskbook": taskbook, "plan_id": plan.id if plan else None,
+        "start": team.project_start_date, "total": team.project_total_days, "now": now}))["result"]
+    metrics = {"commits_7d": None, "uploads_7d": len(recent),
+        "net_loc_7d": sum(a.net_lines_delta for a in recent), "task_progress": task_progress,
+        "window_start": (now - timedelta(days=7)).isoformat(), "window_end": now.isoformat(),
+        "source_files": features["source_files"], "total_source_lines": features["total_source_lines"],
+        "schedule": result["schedule"], "rule": result["rule"], "model": result["model"],
+        "assessment_mode": "llm" if result["model"] else "rule_fallback", "warning": result["warning"],
+        "next_steps": result["next_steps"], "algorithm_version": "zip-evidence-v2",
+        "evidence": {"archive": archive_out(archive), "plan_id": plan.id if plan else None,
+            "plan_version": plan.version if plan else None, "plan_taskbook_id": plan.task_book_id if plan else None,
+            "taskbook": taskbook, "tasks": task_data, "tree": archive.features["tree"],
+            "tree_truncated": archive.features["tree_truncated"], "model_name": settings.DEEPSEEK_MODEL if result["model"] else None,
+            "limitations": ["任务状态为人工自报；未执行代码、测试或部署。",
+                "工期为自然日线性计划，时间流逝不增加完成度。",
+                "静态结构评分不能代表功能验收结果。",
+                "模型最多读取项目书前12000字、前100个任务和截断目录。"]}}
+    if book and plan and book.id != plan.task_book_id:
+        metrics["evidence"]["limitations"].append("最新项目书与当前规划的关联版本不一致，请核对或重新生成规划。")
+    snapshot = ProgressSnapshot(team_id=team.id, snapshot_at=now.replace(tzinfo=None), stage=result["stage"],
+        progress_pct=result["progress_pct"], metrics=metrics, trigger=trigger, detail=result["detail"])
+    db.add(snapshot)
+    db.commit()
+    db.refresh(snapshot)
+    return snapshot

@@ -1,182 +1,167 @@
-"""进度感知接口：仓库绑定（组内共享）、手动刷新、快照查询。"""
-import logging
+"""进度感知：本地源码ZIP、工期基线、模型状态及不可变证据快照。"""
+import hashlib
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 
-import anyio
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_student_team
+from app.api.progress_route import ProgressRoute
+from app.config import settings
 from app.database import get_db
-from app.models import PlanTask, ProgressSnapshot, ResearchPlan, Team, TeamMember, User
+from app.models import (
+    ProgressSnapshot,
+    SourceArchive,
+    Team,
+    TeamMember,
+    User,
+)
+from app.schemas.progress import ScheduleIn
 from app.services.llm_gateway import LLMError, chat_once
-from app.services.progress import analyzer
+from app.services.progress.evaluation import schedule_status
+from app.services.progress.job import analyze_and_snapshot, archive_out
+from app.services.progress.source import MAX_UPLOAD, analyze_zip
 
-logger = logging.getLogger(__name__)
-
-progress_router = APIRouter(prefix="/progress", tags=["progress"])
-
-
-class RepoIn(BaseModel):
-    repo_url: str = Field(min_length=4, max_length=500)
+progress_router = APIRouter(prefix="/progress", tags=["progress"], route_class=ProgressRoute)
 
 
-def _member_team(db: Session, user: User, team_id: int) -> Team:
-    """校验 user 归属 team_id，否则 404（防越权探测）。"""
-    team = db.get(Team, team_id)
-    member = (
-        db.query(TeamMember).filter(TeamMember.student_id == user.id).first()
-        if team
-        else None
-    )
-    if team is None or member is None or member.team_id != team.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "课题组不存在")
+def _member_team(db, user, team_id):
+    team = get_student_team(db, user)
+    if team.id != team_id:
+        raise HTTPException(404, "课题组不存在")
     return team
 
 
-def _task_progress(db: Session, team_id: int) -> float | None:
-    """plan_task 完成率（0-1）；无规划返回 None。"""
-    plan = (
-        db.query(ResearchPlan)
-        .filter(ResearchPlan.team_id == team_id)
-        .order_by(ResearchPlan.version.desc())
-        .first()
-    )
-    if plan is None:
-        return None
-    total = db.query(PlanTask).filter(PlanTask.plan_id == plan.id).count()
-    if total == 0:
-        return None
-    done = db.query(PlanTask).filter(PlanTask.plan_id == plan.id, PlanTask.status == "done").count()
-    return done / total
+def _leader(db, user, team):
+    member = db.query(TeamMember).filter(TeamMember.team_id == team.id, TeamMember.student_id == user.id).first()
+    if not member or not member.is_leader:
+        raise HTTPException(403, "仅组长可修改项目工期")
 
 
-def _snapshot_out(s: ProgressSnapshot) -> dict:
-    return {
-        "id": s.id,
-        "snapshot_at": s.snapshot_at.isoformat(),
-        "stage": s.stage,
-        "progress_pct": float(s.progress_pct) if s.progress_pct is not None else None,
-        "metrics": s.metrics or {},
-        "detail": s.detail,
-    }
-
-
-@progress_router.post("/{team_id}/repo")
-def bind_repo(
-    team_id: int,
-    body: RepoIn,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """绑定/更新本组 Git 仓库地址（组内共享，一次绑定全组生效）。"""
-    team = _member_team(db, user, team_id)
+def _lock(db, team):
     try:
-        team.repo_url = analyzer.validate_repo_url(body.repo_url)
-    except ValueError as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
+        db.query(Team).filter(Team.id == team.id).populate_existing().with_for_update(nowait=True).one()
+    except OperationalError:
+        db.rollback()
+        raise HTTPException(409, "本组正在上传或分析，请稍后重试")
+
+
+def _snapshot_out(s):
+    return {"id": s.id, "snapshot_at": s.snapshot_at.isoformat() + "Z",
+            "stage": s.stage, "progress_pct": float(s.progress_pct) if s.progress_pct is not None else None,
+            "metrics": s.metrics or {}, "detail": s.detail, "trigger": s.trigger}
+
+
+
+
+
+@progress_router.post("/{team_id}/repo", deprecated=True)
+def retired_repo(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _member_team(db, user, team_id)
+    raise HTTPException(400, "已改为上传本地源码ZIP，请使用 /archives 接口")
+
+
+@progress_router.put("/{team_id}/schedule")
+def save_schedule(team_id: int, body: ScheduleIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    team = _member_team(db, user, team_id)
+    _leader(db, user, team)
+    _lock(db, team)
+    team.project_start_date, team.project_total_days = body.start_date, body.total_days
     db.commit()
-    return {"ok": True, "repo_url": team.repo_url}
+    return schedule_status(body.start_date, body.total_days, datetime.now(timezone.utc))
+
+
+@progress_router.get("/{team_id}/model")
+def model_status(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _member_team(db, user, team_id)
+    return {"local": settings.LLM_LOCAL, "model": settings.DEEPSEEK_MODEL,
+            "configured": settings.LLM_LOCAL or bool(settings.DEEPSEEK_API_KEY),
+            "timeout_seconds": settings.LLM_TIMEOUT}
+
+
+@progress_router.post("/{team_id}/model/test")
+async def test_model(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _member_team(db, user, team_id)
+    try:
+        text, _ = await chat_once([{"role": "user", "content": '只返回JSON：{"ok":true}'}], temperature=0, max_tokens=32)
+        # Only a fixed synthetic message is sent; project data is not included in this probe.
+        if not text.strip():
+            raise LLMError("模型返回空内容")
+        return {"ok": True, "model": settings.DEEPSEEK_MODEL, "detail": "模型已响应；评估时仍需通过结构化校验"}
+    except (LLMError, ValueError, TypeError, KeyError):
+        raise HTTPException(400, "AI 服务暂时不可用，本次仍可使用规则评估；若持续失败请联系管理员")
+
+
+@progress_router.post("/{team_id}/archives", status_code=201)
+def upload_archive(team_id: int, file: UploadFile = File(...), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    team = _member_team(db, user, team_id)
+    _lock(db, team)
+    filename = (file.filename or "").replace("\\", "/").split("/")[-1][:200]
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(400, "请上传.zip源码压缩包")
+    folder = Path(settings.SOURCE_ARCHIVE_DIR)
+    folder.mkdir(parents=True, exist_ok=True)
+    key = uuid.uuid4().hex + ".zip"
+    path = folder / key
+    size, digest = 0, hashlib.sha256()
+    committed = False
+    try:
+        with path.open("xb") as output:
+            while block := file.file.read(1024 * 1024):
+                size += len(block)
+                if size > MAX_UPLOAD:
+                    raise HTTPException(413, "源码ZIP不能超过50 MB")
+                output.write(block)
+                digest.update(block)
+        features = analyze_zip(path)
+        previous = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
+        delta = features["total_source_lines"] - (previous.features["total_source_lines"] if previous else 0)
+        row = SourceArchive(team_id=team.id, filename=filename, storage_key=key, sha256=digest.hexdigest(),
+                            uploaded_by=user.id, uploaded_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                            features=features, net_lines_delta=delta)
+        db.add(row)
+        db.commit()
+        committed = True
+        db.refresh(row)
+        return archive_out(row)
+    except ValueError as exc:
+        if not committed:
+            path.unlink(missing_ok=True)
+        db.rollback()
+        raise HTTPException(400, str(exc))
+    except Exception:
+        if not committed:
+            path.unlink(missing_ok=True)
+        db.rollback()
+        raise
+    finally:
+        file.file.close()
 
 
 @progress_router.post("/{team_id}/refresh")
-async def refresh_progress(
-    team_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """立即分析仓库并生成进度快照（规则层 + LLM 层融合，无 Key 自动降级）。"""
+async def refresh_progress(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
-    if not team.repo_url:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "本组尚未绑定 Git 仓库，请先绑定")
-
     try:
-        # clone 可达数十秒，放线程池执行，避免阻塞事件循环冻结整个 API
-        features = await anyio.to_thread.run_sync(analyzer.extract_features, team.repo_url)
-    except ValueError as e:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e))
-    except Exception as e:
-        # 克隆/分析异常细节（网络、git 报错）只进日志，学生看友好话术
-        logger.error("仓库分析失败 team=%s repo=%s: %s", team.id, team.repo_url, e, exc_info=True)
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "仓库暂时无法分析：请确认仓库地址可公开访问后重试；若持续失败请联系助教"
-        )
-
-    task_progress = _task_progress(db, team.id)
-    rule_stage, rule_progress = analyzer.rule_stage_progress(features, task_progress)
-
-    llm_stage, llm_progress, llm_reason = None, None, ""
-    prompt = (
-        "你是课题进度评估专家。根据仓库特征判断当前开发阶段与进度百分比。\n"
-        f"阶段只能选：{'、'.join(analyzer.STAGE_OPTIONS)}。\n"
-        f"目录结构摘要：\n{features['tree_summary'][:1500]}\n"
-        f"标志性文件：{', '.join(features['markers']) or '无'}\n"
-        f"近 7 天 commit：{features['commits_7d']} 个，代码净增 {features['loc_add'] - features['loc_del']} 行\n"
-        f"最近提交：{'; '.join(features['log_lines'][:10]) or '无'}\n"
-        "只输出 JSON：{\"stage\": \"阶段\", \"progress\": 0-100 的整数, \"reason\": \"50 字内判定依据\"}"
-    )
-    try:
-        text, _usage = await chat_once(
-            [{"role": "user", "content": prompt}], temperature=0.1, max_tokens=150
-        )
-        judgement = analyzer.parse_llm_judgement(text)
-        if judgement:
-            llm_stage, llm_progress, llm_reason = (
-                judgement["stage"],
-                judgement["progress"],
-                judgement["reason"],
-            )
-    except LLMError:
-        pass  # 无 Key / LLM 不可用 → 纯规则层降级
-
-    if llm_progress is not None:
-        progress_pct = round(0.5 * rule_progress + 0.5 * llm_progress, 1)
-        stage = llm_stage if llm_progress >= rule_progress - 10 else rule_stage
-        detail = f"规则层 {rule_progress}%（阶段 {rule_stage}）+ LLM 层 {llm_progress}%（{llm_reason}）"
-    else:
-        progress_pct = rule_progress
-        stage = rule_stage
-        detail = "规则层判定（LLM 未启用）"
-
-    snapshot = ProgressSnapshot(
-        team_id=team.id,
-        stage=stage,
-        progress_pct=progress_pct,
-        metrics={
-            "commits_7d": features["commits_7d"],
-            "loc_add_7d": features["loc_add"],
-            "loc_del_7d": features["loc_del"],
-            "net_loc_7d": features["loc_add"] - features["loc_del"],
-            "task_progress": round(task_progress, 2) if task_progress is not None else None,
-        },
-        trigger="manual",
-        detail=detail,
-    )
-    db.add(snapshot)
-    db.commit()
-    db.refresh(snapshot)
-    return _snapshot_out(snapshot)
+        snapshot = await analyze_and_snapshot(db, team, chat=chat_once)
+        return _snapshot_out(snapshot)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc))
+    except OperationalError:
+        db.rollback()
+        raise HTTPException(409, "本组正在上传或分析，请稍后重试")
 
 
 @progress_router.get("/{team_id}")
-def get_progress(
-    team_id: int,
-    limit: int = 30,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """本组进度：当前状态 + 历史快照（组内共享）。"""
+def get_progress(team_id: int, limit: int = 30, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
-    history = (
-        db.query(ProgressSnapshot)
-        .filter(ProgressSnapshot.team_id == team.id)
-        .order_by(ProgressSnapshot.id.desc())
-        .limit(max(1, min(limit, 100)))
-        .all()
-    )
-    current = history[0] if history else None
-    return {
-        "repo_url": team.repo_url,
-        "current": _snapshot_out(current) if current else None,
-        "history": [_snapshot_out(s) for s in history],
-    }
+    history = db.query(ProgressSnapshot).filter(ProgressSnapshot.team_id == team.id).order_by(ProgressSnapshot.id.desc()).limit(max(1, min(limit, 100))).all()
+    archive = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
+    member = db.query(TeamMember).filter(TeamMember.team_id == team.id, TeamMember.student_id == user.id).first()
+    return {"current": _snapshot_out(history[0]) if history else None,
+            "history": [_snapshot_out(s) for s in history], "archive": archive_out(archive) if archive else None,
+            "schedule": schedule_status(team.project_start_date, team.project_total_days, datetime.now(timezone.utc)),
+            "is_leader": bool(member and member.is_leader)}
