@@ -34,12 +34,7 @@
               }}</el-button>
               <el-button
                 link
-                @click="
-                  resetTarget = row
-                  password = ''
-                  oldPassword = ''
-                  resetVisible = true
-                "
+                @click="openReset(row)"
                 >{{ row.id === auth.user?.id ? '修改密码' : '重置密码' }}</el-button
               >
             </template></el-table-column
@@ -99,10 +94,7 @@
         (resetTarget?.id === auth.user?.id ? '修改密码：' : '重置密码：') + resetTarget?.username
       "
       width="min(480px, 95vw)"
-      @closed="
-        password = ''
-        oldPassword = ''
-      "
+      @closed="clearPasswords"
     >
       <p v-if="resetTarget?.id !== auth.user?.id">
         旧登录凭证立即失效；请通过可信渠道将临时密码交给本人，下次登录须改密。
@@ -151,6 +143,15 @@ const resetVisible = ref(false),
   resetTarget = ref(null),
   password = ref(''),
   oldPassword = ref('')
+function clearPasswords() {
+  password.value = ''
+  oldPassword.value = ''
+}
+function openReset(row) {
+  resetTarget.value = row
+  clearPasswords()
+  resetVisible.value = true
+}
 async function load() {
   loading.value = true
   try {
