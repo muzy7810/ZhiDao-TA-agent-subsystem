@@ -50,7 +50,7 @@ for baseline in ["0004", "0005", "0003", "0006"]:
         migrate("upgrade", "head")
         with scoped.connect() as conn:
             check("PG数据保留 " + baseline, conn.scalar(text('SELECT count(*) FROM "user" WHERE username=\'preserved\'')) == 1)
-            check("PG唯一head " + baseline, conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0007"])
+            check("PG唯一head " + baseline, conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0008"])
         check("PG列合并完整 " + baseline, {"auth_version", "username"} <= {c["name"] for c in inspect(scoped).get_columns("user")})
         check("PG进度工期完整 " + baseline, {"project_start_date", "project_total_days"} <= {c["name"] for c in inspect(scoped).get_columns("team")})
     finally:

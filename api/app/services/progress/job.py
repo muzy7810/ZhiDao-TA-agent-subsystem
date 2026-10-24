@@ -1,5 +1,8 @@
 """共享的单次分析与快照落库入口，供手动刷新和后续调度任务调用。"""
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.models import PlanTask, ProgressSnapshot, ResearchPlan, SourceArchive, TaskBook, Team
@@ -13,7 +16,7 @@ def archive_out(a):
             "source_files": a.features["source_files"], "total_source_lines": a.features["total_source_lines"]}
 
 
-async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None):
+async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None, now=None):
     """调用方负责鉴权；每次调用使用独立Session，成功提交，异常由调用方回滚。
 
     PostgreSQL行锁串行化同组分析；调度器应在本入口之外处理同日去重。
@@ -22,13 +25,18 @@ async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None):
     if trigger not in {"manual", "scheduled"}:
         raise ValueError("不支持的快照触发方式")
     team = db.query(Team).filter(Team.id == team.id).populate_existing().with_for_update(nowait=True).one()
+    now = now or datetime.now(timezone.utc)
+    scheduled_day = now.astimezone(ZoneInfo("Asia/Shanghai")).date() if trigger == "scheduled" else None
+    if scheduled_day:
+        existing = db.query(ProgressSnapshot).filter_by(team_id=team.id, scheduled_day=scheduled_day).first()
+        if existing:
+            return existing
     archive = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
     if not archive:
         raise ValueError("请先上传本地源码ZIP")
     plan = db.query(ResearchPlan).filter(ResearchPlan.team_id == team.id).order_by(ResearchPlan.version.desc()).first()
     tasks = db.query(PlanTask).filter(PlanTask.plan_id == plan.id).order_by(PlanTask.id).all() if plan else []
     book = db.query(TaskBook).filter(TaskBook.team_id == team.id).order_by(TaskBook.version.desc()).first()
-    now = datetime.now(timezone.utc)
     recent = db.query(SourceArchive).filter(SourceArchive.team_id == team.id,
         SourceArchive.uploaded_at >= (now - timedelta(days=7)).replace(tzinfo=None),
         SourceArchive.uploaded_at <= now.replace(tzinfo=None)).all()
@@ -61,9 +69,17 @@ async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None):
                 "模型最多读取项目书前12000字、前100个任务和截断目录。"]}}
     if book and plan and book.id != plan.task_book_id:
         metrics["evidence"]["limitations"].append("最新项目书与当前规划的关联版本不一致，请核对或重新生成规划。")
-    snapshot = ProgressSnapshot(team_id=team.id, snapshot_at=now.replace(tzinfo=None), stage=result["stage"],
+    snapshot = ProgressSnapshot(team_id=team.id, scheduled_day=scheduled_day, snapshot_at=now.replace(tzinfo=None), stage=result["stage"],
         progress_pct=result["progress_pct"], metrics=metrics, trigger=trigger, detail=result["detail"])
     db.add(snapshot)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if scheduled_day:
+            existing = db.query(ProgressSnapshot).filter_by(team_id=team.id, scheduled_day=scheduled_day).first()
+            if existing:
+                return existing
+        raise
     db.refresh(snapshot)
     return snapshot

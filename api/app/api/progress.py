@@ -1,9 +1,11 @@
 """进度感知：本地源码ZIP、工期基线、模型状态及不可变证据快照。"""
+import asyncio
 import hashlib
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -124,7 +126,7 @@ def upload_archive(team_id: int, file: UploadFile = File(...), user: User = Depe
 async def refresh_progress(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
     try:
-        snapshot = await analyze_and_snapshot(db, team, chat=chat_once)
+        snapshot = await anyio.to_thread.run_sync(lambda: asyncio.run(analyze_and_snapshot(db, team, chat=chat_once)))
         return _snapshot_out(snapshot)
     except ValueError as exc:
         db.rollback()

@@ -49,6 +49,9 @@ class Settings:
     LLM_TEMPERATURE: float = float(os.getenv("LLM_TEMPERATURE", "0.7"))
     LLM_MAX_TOKENS: int = int(os.getenv("LLM_MAX_TOKENS", "2048"))
 
+    SCHEDULER_ENABLED: bool = os.getenv("SCHEDULER_ENABLED", "true").lower() == "true"
+    SNAPSHOT_CRON_HOUR: int = int(os.getenv("SNAPSHOT_CRON_HOUR", "2"))
+
     HISTORY_WINDOW: int = int(os.getenv("HISTORY_WINDOW", "12"))
 
     CORS_ORIGINS: list[str] = _split_origins(

@@ -203,6 +203,9 @@ class SourceArchive(Base):
 
 class ProgressSnapshot(Base):
     __tablename__ = "progress_snapshot"
+    __table_args__ = (Index("uq_team_scheduled_day", "team_id", "scheduled_day", unique=True),)
+
+    scheduled_day: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
     team_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("team.id"), nullable=False, index=True)
