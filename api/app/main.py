@@ -11,6 +11,7 @@ from app.api import (
     personas,
     plans,
     progress,
+    risks,
     sessions,
     task_requests,
     teams,
@@ -39,6 +40,7 @@ app.include_router(dashboard.dashboard_router, prefix=settings.API_V1_PREFIX)
 app.include_router(progress.progress_router, prefix=settings.API_V1_PREFIX)
 app.include_router(admin.admin_router, prefix=settings.API_V1_PREFIX)
 app.include_router(accounts.router, prefix=settings.API_V1_PREFIX)
+app.include_router(risks.router, prefix=settings.API_V1_PREFIX)
 app.include_router(task_requests.router, prefix=settings.API_V1_PREFIX)
 
 

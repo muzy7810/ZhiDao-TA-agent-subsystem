@@ -164,3 +164,6 @@ SSE 新增 `notice` 事件，形如 `{"roles":["backend","frontend"],"mismatch":
 FAQ统计面向教师/助教，候选审核/入库维护仅助教，候选范围为全局及所带组。人设管理/试问仅助教，公开角色简介保持原契约。
 
 管理员`GET /admin/users/import-template`下载账号模板；`POST /admin/users/import`接收2MB内xlsx，最多500行，列为账号/姓名/角色/初始密码，整批验证且只创建新账号，不修改编组。错误400、并发冲突409。`GET /admin/logs`增加action与user_id过滤。模型配置摘要与固定连通探测迁至`GET /admin/model`、`POST /admin/model/test`，学生不再操作模型配置探测。
+
+
+2026-10-24新增教学风险API：GET /risks、POST /risks/scan、PATCH /risks/{id}，职责、过滤和规则见docs/18。

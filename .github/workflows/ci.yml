@@ -39,6 +39,7 @@ jobs:
           python api/scripts/smoke_progress.py
           python api/scripts/smoke_workflows.py
           python api/scripts/smoke_roles.py
+          python api/scripts/smoke_guidance.py
 
       - name: PostgreSQL 新库与历史版本迁移
         env:
