@@ -17,7 +17,13 @@ def notebook_code(content):
                 parts.append("".join(source))
             elif isinstance(source, str):
                 parts.append(source)
-    return "\n".join(parts)
+    python_parts=[]
+    for part in parts:
+        first=part.lstrip().splitlines()[0] if part.strip() else ''
+        if first.startswith('%%') and first.split()[0] not in {'%%time','%%timeit','%%capture','%%prun'}:
+            continue  # 不把bash/SQL等非Python魔法单元当成Python源码，更不执行它。
+        python_parts.append('\n'.join(line for line in part.splitlines() if not line.lstrip().startswith(('%','!','?'))))
+    return "\n".join(python_parts)
 
 
 def inspect_code(path, content):

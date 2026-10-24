@@ -131,8 +131,10 @@ with zipfile.ZipFile(folder / "malformed.zip", "w") as z:
     z.writestr("broken.ipynb", "not json")
     z.writestr("broken.py", "def invalid syntax(")
     z.writestr("empty.py", "")
+    z.writestr("valid_magic.ipynb", json.dumps({"cells":[{"cell_type":"code","source":["%matplotlib inline\n","import torch\n","def train(): pass\n"]},{"cell_type":"code","source":["%%bash\n","echo should_not_run\n"]}]}))
 features = analyze_zip(folder / "malformed.zip")
-check("坏Notebook和语法反馈", len(features["diagnostics"]) == 2 and features["source_files"] == 1)
+check("坏Notebook和语法反馈", len(features["diagnostics"]) == 2 and features["source_files"] == 2)
+check("Notebook魔法命令不误报", not any(d['path']=='valid_magic.ipynb' for d in features['diagnostics']) and any(e['path']=='valid_magic.ipynb' and e['syntax_status']=='parsed' for e in features['code_evidence']))
 report["checks"] = count
 if args.report:
     Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
