@@ -167,3 +167,5 @@ FAQ统计面向教师/助教，候选审核/入库维护仅助教，候选范围
 
 
 2026-10-24新增教学风险API：GET /risks、POST /risks/scan、PATCH /risks/{id}，职责、过滤和规则见docs/18。
+
+GET /admin/scheduler（仅管理员）：enabled/running/timezone/hour/next_run_at/last_run，返回调度实际状态与最近汇总，不含教学正文或配置密钥。

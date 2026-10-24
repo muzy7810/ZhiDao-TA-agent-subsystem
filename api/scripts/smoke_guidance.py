@@ -1,7 +1,10 @@
 """独立临时数据库验证指导闭环；不使用开发数据和真实模型密钥。"""
+import asyncio
+import io
 import os
 import sys
 import tempfile
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -15,10 +18,13 @@ os.environ["SOURCE_ARCHIVE_DIR"] = str(folder / "archives")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.config import settings  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import OperationLog, ProgressSnapshot, RiskRecord, SourceArchive, Team, User  # noqa: E402
 from app.seeds.seed import seed  # noqa: E402
+from app.services import scheduler  # noqa: E402
+from app.services.progress.job import analyze_and_snapshot  # noqa: E402
 from app.services.risk_engine import signals  # noqa: E402
 
 Base.metadata.create_all(engine)
@@ -93,4 +99,42 @@ check("禁止覆盖已处置", c.patch(f"/api/v1/risks/{risk}", headers=headers[
 with SessionLocal() as db:
     check("处置审计一次", db.query(OperationLog).filter_by(action="risk_handle").count() == 1)
 check("持续风险可重新提醒", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 1)
+
+# 调度真实公共入口、无模型降级及同日幂等。
+
+stream = io.BytesIO()
+with zipfile.ZipFile(stream, "w") as z:
+    z.writestr("models/train.py", "def train(): return 1\n")
+    z.writestr("tests/test_train.py", "def test_train(): assert True\n")
+check("上传调度源码", c.post("/api/v1/progress/1/archives", headers=headers["student"],
+      files={"file": ("source.zip", stream.getvalue())}).status_code == 201)
+first = scheduler.run_daily(now=now)
+check("每日评估生成", first["created"] == 1 and first["failed"] == 0)
+check("同日不重复", scheduler.run_daily(now=now)["skipped"] == 1)
+check("下一天新快照", scheduler.run_daily(now=now + timedelta(days=1))["created"] == 1)
+with SessionLocal() as db:
+    rows = db.query(ProgressSnapshot).filter_by(team_id=1, trigger="scheduled").filter(ProgressSnapshot.scheduled_day.is_not(None)).all()
+    check("无模型定时规则回退", all(s.metrics["assessment_mode"] == "rule_fallback" for s in rows))
+    old_metrics = rows[0].metrics
+    asyncio.run(analyze_and_snapshot(db, db.get(Team, 1), now=now + timedelta(days=2)))
+    check("手动与定时互不覆盖", db.query(ProgressSnapshot).filter_by(team_id=1, trigger="manual").count() == 1)
+    check("旧快照不随新评估变化", db.get(ProgressSnapshot, rows[0].id).metrics == old_metrics)
+    check("定时审计", db.query(OperationLog).filter_by(action="scheduled_run").count() == 3)
+# 第二组有源码时，即使第一组评估失败也必须继续。
+check("第二组源码", c.post("/api/v1/progress/2/archives", headers=headers["other"],
+      files={"file": ("source.zip", stream.getvalue())}).status_code == 201)
+async def fail_one(db, team, **kwargs):
+    if team.id == 1:
+        raise RuntimeError("synthetic failure")
+    return await analyze_and_snapshot(db, team, **kwargs)
+result = scheduler.run_daily(now=now + timedelta(days=2), analyze=fail_one)
+check("单组失败不影响其他组", result["failed"] == 1 and result["created"] == 1)
+check("学生不能查看调度配置", c.get("/api/v1/admin/scheduler", headers=headers["student"]).status_code == 403)
+check("管理员可看上次运行", c.get("/api/v1/admin/scheduler", headers=headers["admin"]).json()["last_run"]["result"]["failed"] == 1)
+settings.SCHEDULER_ENABLED = True
+with TestClient(app) as running:
+    state = running.get("/api/v1/admin/scheduler", headers=headers["admin"]).json()
+    check("生命周期启动真实调度器", state["running"] and state["hour"] == 2 and bool(state["next_run_at"]))
+check("生命周期停止调度器", scheduler.scheduler is None)
+settings.SCHEDULER_ENABLED = False
 print(f"RESULT: {count} passed")

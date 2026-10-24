@@ -114,3 +114,10 @@ async def test_model(user: User = Depends(require_roles("admin"))):
         return {"ok": True, "model": settings.DEEPSEEK_MODEL, "detail": "模型已响应；评估时仍需通过结构化校验"}
     except (LLMError, ValueError, TypeError, KeyError):
         raise HTTPException(400, "AI 服务暂时不可用，本次仍可使用规则评估；若持续失败请联系管理员")
+
+
+@admin_router.get("/scheduler")
+def scheduler_status(user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    from app.services.scheduler import status
+    row = db.query(OperationLog).filter_by(action="scheduled_run").order_by(OperationLog.id.desc()).first()
+    return {**status(), "last_run": {"at": row.created_at.isoformat() + "Z", "result": row.detail} if row else None}
