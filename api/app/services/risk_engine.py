@@ -1,0 +1,66 @@
+"""可追溯风险规则：ZIP活动与旧Git证据分开，不重新读取或执行学生代码。"""
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.exc import IntegrityError
+
+from app.models import ProgressSnapshot, RiskRecord, SourceArchive, Team
+
+UTC = timezone.utc
+
+
+def utc(value):
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def signals(snapshot, archive=None, now=None):
+    now = now or datetime.now(UTC)
+    metrics = snapshot.metrics or {}
+    output = []
+    if snapshot.progress_pct is not None and float(snapshot.progress_pct) < 20:
+        output.append(("progress_lag", "high", f"快照#{snapshot.id}估计完成度{snapshot.progress_pct}%，低于20%规则线；需结合工期核实。",
+                       "对照研究规划补齐核心里程碑，必要时联系助教调整范围。"))
+    commits = metrics.get("commits_7d")
+    if archive is not None:
+        # 每日重新评估不会改变最后一次真实上传时间。
+        if utc(now) - utc(archive.uploaded_at) >= timedelta(days=3):
+            output.append(("no_activity", "medium", f"源码版本#{archive.id}已至少3天未更新；仅表示上传活动，无法判断本地开发是否停止。",
+                           "请上传当前源码或向助教说明进展，不要用重复评估代替源码更新。"))
+    elif commits == 0 and utc(now) - utc(snapshot.snapshot_at) >= timedelta(days=3):
+        output.append(("no_activity", "medium", "旧Git快照记录近7天零提交且快照已至少3天未更新，当前活动需核实。",
+                       "请更新源码或说明当前进展。"))
+    markers = metrics.get("markers", metrics.get("features", {}).get("markers", {}))
+    if archive is not None:
+        markers = archive.features.get("markers", {})
+        # ZIP不含可信commit数：有源码且完整扫描确认无测试即提示缺少结构证据。
+        active = archive.features.get("source_files", 0) > 0
+    else:
+        active = isinstance(commits, (int, float)) and commits >= 10
+    if active and markers.get("test") is False:
+        output.append(("test_missing", "medium", f"快照#{snapshot.id}的完整结构扫描未发现测试文件；不表示实际测试一定不存在。",
+                       "补充核心链路测试及执行记录；如测试在其他仓库，请向助教提供证据。"))
+    return output
+
+
+def scan_risks(db, teams=None, now=None):
+    created = skipped = 0
+    for team in teams if teams is not None else db.query(Team).all():
+        # PG锁住同组扫描；部分唯一索引同时保护SQLite与并发提交。
+        db.query(Team).filter_by(id=team.id).with_for_update().one()
+        snapshot = db.query(ProgressSnapshot).filter_by(team_id=team.id).order_by(ProgressSnapshot.id.desc()).first()
+        if snapshot is None:
+            continue
+        archive = db.query(SourceArchive).filter_by(team_id=team.id).order_by(SourceArchive.id.desc()).first()
+        for kind, level, description, suggestion in signals(snapshot, archive, now):
+            if db.query(RiskRecord.id).filter_by(team_id=team.id, risk_type=kind, status="open").first():
+                skipped += 1
+                continue
+            try:
+                with db.begin_nested():
+                    db.add(RiskRecord(team_id=team.id, risk_type=kind, level=level,
+                                     description=description, suggestion=suggestion))
+                    db.flush()
+                created += 1
+            except IntegrityError:
+                skipped += 1
+    db.commit()
+    return {"created": created, "skipped": skipped}

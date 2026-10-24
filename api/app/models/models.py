@@ -11,12 +11,14 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -229,6 +231,8 @@ class CommonQuestion(TimestampMixin, Base):
 
 class RiskRecord(Base):
     __tablename__ = "risk_record"
+    __table_args__ = (Index("uq_open_team_risk", "team_id", "risk_type", unique=True,
+                           postgresql_where=text("status = 'open'"), sqlite_where=text("status = 'open'")),)
 
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
     team_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("team.id"), nullable=False, index=True)
