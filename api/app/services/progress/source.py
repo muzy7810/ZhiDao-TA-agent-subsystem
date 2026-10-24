@@ -5,13 +5,21 @@ import zipfile
 import zlib
 from pathlib import PurePosixPath
 
+from app.services.progress.code_signals import inspect_code, notebook_code
+
 DomainError = ValueError
 
 MAX_UPLOAD = 50 * 1024 * 1024
 MAX_EXPANDED = 200 * 1024 * 1024
 MAX_FILES = 5000
-SOURCE_SUFFIXES = {'.py', '.js', '.ts', '.tsx', '.jsx', '.vue', '.java', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.sql', '.html', '.css', '.scss', '.sh'}
+SOURCE_SUFFIXES = {'.py', '.ipynb', '.js', '.ts', '.tsx', '.jsx', '.vue', '.java', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.sql', '.html', '.css', '.scss', '.sh'}
 EXCLUDED = {'node_modules', 'vendor', 'dist', 'build', '.venv', 'venv', '__pycache__', 'coverage', '.git', '__macosx'}
+
+
+
+def is_test_path(path):
+    p=PurePosixPath(path.lower())
+    return bool(set(p.parts) & {'test','tests','__tests__'}) or p.name in {'test.py','test.js','test.ts'} or p.name.startswith(('test_','smoke_')) or p.name.endswith(('_test.py','test.java')) or '.test.' in p.name or '.spec.' in p.name
 
 
 def analyze_zip(path):
@@ -46,6 +54,8 @@ def analyze_zip(path):
             strip_root = len(roots) == 1 and not roots.intersection(common_code_dirs) and all('/' in name for _, name in files)
             tree, manifest = [], {}
             skipped = 0
+            code_evidence, diagnostics = [], []
+            model_paths = []
             for entry, name in files:
                 name = name.split('/', 1)[1] if strip_root else name
                 tree.append(name)
@@ -59,27 +69,49 @@ def analyze_zip(path):
                 except UnicodeError:
                     skipped += 1
                     continue
+                if name.lower().endswith('.ipynb'):
+                    try:
+                        content = notebook_code(content)
+                    except (ValueError, TypeError, KeyError, RecursionError):
+                        diagnostics.append({'path': name, 'issue': 'Notebook格式无效，未作为源码统计'})
+                        continue
+                if not content.strip():
+                    continue
+                signal = inspect_code(name, content)
+                if signal['syntax_status'] in {'parse_error','incomplete'}:
+                    diagnostics.append({'path':name,'issue':'Python语法未通过静态解析或片段不完整；未运行源码'})
+                if signal['ml_structure']:
+                    model_paths.append(name)
+                if len(code_evidence) < 12:
+                    code_evidence.append(signal)
                 manifest[name] = {'lines': len(content.splitlines()), 'sha256': hashlib.sha256(raw).hexdigest()}
             lower = [p.lower() for p in tree]
             markers = {
                 'api': any(set(PurePosixPath(p).parts) & {'api', 'apis', 'routes', 'controllers'} for p in lower),
                 'model': any(set(PurePosixPath(p).parts) & {'model', 'models', 'algorithm', 'algorithms'} for p in lower),
-                'test': any(set(PurePosixPath(p).parts) & {'test', 'tests', '__tests__'} or PurePosixPath(p).name.startswith('test_') or '.test.' in p or '.spec.' in p for p in lower),
+                'test': any(is_test_path(p) for p in lower),
                 'deploy': any(PurePosixPath(p).name in {'dockerfile', 'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'} for p in lower),
                 'design': any(set(PurePosixPath(p).parts) & {'docs', 'design'} for p in lower),
             }
             predicates = {
                 'api': lambda p: bool(set(PurePosixPath(p).parts) & {'api', 'apis', 'routes', 'controllers'}),
                 'model': lambda p: bool(set(PurePosixPath(p).parts) & {'model', 'models', 'algorithm', 'algorithms'}),
-                'test': lambda p: bool(set(PurePosixPath(p).parts) & {'test', 'tests', '__tests__'}) or PurePosixPath(p).name.startswith('test_') or '.test.' in p or '.spec.' in p,
+                'test': is_test_path,
                 'deploy': lambda p: PurePosixPath(p).name in {'dockerfile', 'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'},
                 'design': lambda p: bool(set(PurePosixPath(p).parts) & {'docs', 'design'}),
             }
             marker_paths = {key: sorted(p for p in tree if predicate(p.lower()))[:20] for key, predicate in predicates.items()}
+            for kind in ('api', 'model', 'test'):
+                marker_paths[kind] = sorted(p for p in manifest if predicates[kind](p.lower()))[:20]
+                markers[kind] = bool(marker_paths[kind])
+            if model_paths:
+                markers['model'] = True
+                marker_paths['model'] = sorted(set(marker_paths['model'] + model_paths))[:20]
             marker_paths['source'] = sorted(manifest)[:20]
             return {'file_count': len(tree), 'source_files': len(manifest),
                     'total_source_lines': sum(f['lines'] for f in manifest.values()),
-                    'skipped_non_utf8_or_binary': skipped, 'markers': markers, 'marker_paths': marker_paths,
+                    'skipped_non_utf8_or_binary': skipped, 'code_evidence': code_evidence, 'diagnostics': diagnostics[:30],
+                    'static_only': True, 'code_evidence_truncated': len(manifest) > len(code_evidence), 'markers': markers, 'marker_paths': marker_paths,
                     'tree': sorted(tree)[:400], 'tree_truncated': len(tree) > 400, 'manifest': manifest}
     except (zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError, NotImplementedError, OSError, zlib.error, EOFError) as exc:
         raise DomainError('ZIP 损坏、压缩格式不支持或无法读取') from exc

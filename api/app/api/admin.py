@@ -12,6 +12,8 @@ from app.models import (
     ChatMessage,
     ChatSession,
     CommonQuestion,
+    Notification,
+    NotificationRead,
     OperationLog,
     PlanTask,
     ProgressSnapshot,
@@ -46,6 +48,8 @@ _STORAGE_TABLES = [
     ("common_question", CommonQuestion),
     ("risk_record", RiskRecord),
     ("operation_log", OperationLog),
+    ("notification", Notification),
+    ("notification_read", NotificationRead),
 ]
 
 

@@ -13,7 +13,7 @@
           <el-option
             v-for="v in versions"
             :key="v.version"
-            :label="`v${v.version}（${v.generated_by === 'ai' ? 'AI 生成' : '手动'}）`"
+            :label="`v${v.version}（${v.generated_by === 'ai' ? 'AI 生成' : v.generated_by === 'taskbook' ? '任务书提取' : '手动'}）`"
             :value="v.version"
           />
         </el-select>
@@ -29,7 +29,7 @@
           :disabled="!latestTaskBookId"
           @click="onGenerate"
         >
-          {{ current ? 'AI 重新生成' : 'AI 生成规划' }}
+          {{ current ? '重新生成规划' : '生成规划' }}
         </el-button>
         <span class="who">{{ auth.user?.real_name }}</span>
         <el-button link type="danger" @click="onLogout">退出</el-button>
@@ -219,8 +219,9 @@ async function onGenerate() {
   }
   generating.value = true
   try {
-    await api.generatePlan(latestTaskBookId.value)
-    ElMessage.success('规划已生成')
+    const {data}=await api.generatePlan(latestTaskBookId.value)
+    if(data.generated_by==='taskbook') ElMessage.warning(data.generation_note || '已按任务书周计划提取，请核对验收条件')
+    else ElMessage.success('规划已生成')
     viewVersion.value = null
     await loadPlan(false)
   } catch (e) {

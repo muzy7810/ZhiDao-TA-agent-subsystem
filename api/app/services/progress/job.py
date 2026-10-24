@@ -1,6 +1,5 @@
 """共享的单次分析与快照落库入口，供手动刷新和后续调度任务调用。"""
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import IntegrityError
 
@@ -19,14 +18,14 @@ def archive_out(a):
 async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None, now=None):
     """调用方负责鉴权；每次调用使用独立Session，成功提交，异常由调用方回滚。
 
-    PostgreSQL行锁串行化同组分析；调度器应在本入口之外处理同日去重。
+    PostgreSQL行锁串行化同组分析；定时同日去重由scheduled_day唯一索引与事务保证。
     chat仅用于注入现有网关或离线测试，不新建独立模型通道。
     """
     if trigger not in {"manual", "scheduled"}:
         raise ValueError("不支持的快照触发方式")
     team = db.query(Team).filter(Team.id == team.id).populate_existing().with_for_update(nowait=True).one()
     now = now or datetime.now(timezone.utc)
-    scheduled_day = now.astimezone(ZoneInfo("Asia/Shanghai")).date() if trigger == "scheduled" else None
+    scheduled_day = now.astimezone(timezone(timedelta(hours=8))).date() if trigger == "scheduled" else None
     if scheduled_day:
         existing = db.query(ProgressSnapshot).filter_by(team_id=team.id, scheduled_day=scheduled_day).first()
         if existing:
@@ -55,6 +54,7 @@ async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None, now=Non
     metrics = {"commits_7d": None, "uploads_7d": len(recent),
         "net_loc_7d": sum(a.net_lines_delta for a in recent), "task_progress": task_progress,
         "window_start": (now - timedelta(days=7)).isoformat(), "window_end": now.isoformat(),
+        "markers": features["markers"], "diagnostics": features.get("diagnostics", []),
         "source_files": features["source_files"], "total_source_lines": features["total_source_lines"],
         "schedule": result["schedule"], "rule": result["rule"], "model": result["model"],
         "assessment_mode": "llm" if result["model"] else "rule_fallback", "warning": result["warning"],
@@ -62,7 +62,8 @@ async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None, now=Non
         "evidence": {"archive": archive_out(archive), "plan_id": plan.id if plan else None,
             "plan_version": plan.version if plan else None, "plan_taskbook_id": plan.task_book_id if plan else None,
             "taskbook": taskbook, "tasks": task_data, "tree": archive.features["tree"],
-            "tree_truncated": archive.features["tree_truncated"], "model_name": settings.DEEPSEEK_MODEL if result["model"] else None,
+            "tree_truncated": archive.features["tree_truncated"], "code_evidence": archive.features.get("code_evidence", []),
+            "diagnostics": archive.features.get("diagnostics", []), "model_name": settings.DEEPSEEK_MODEL if result["model"] else None,
             "limitations": ["任务状态为人工自报；未执行代码、测试或部署。",
                 "工期为自然日线性计划，时间流逝不增加完成度。",
                 "静态结构评分不能代表功能验收结果。",

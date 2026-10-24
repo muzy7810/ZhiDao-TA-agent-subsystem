@@ -1,8 +1,7 @@
 """单worker定时任务。每组独立事务，日期幂等由数据库约束保证。"""
 import asyncio
 import logging
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -28,7 +27,7 @@ def run_daily(*, now=None, session_factory=None, analyze=None):
             try:
                 team = db.get(Team, team_id)
                 before = db.query(ProgressSnapshot).filter_by(
-                    team_id=team_id, scheduled_day=now.astimezone(ZoneInfo("Asia/Shanghai")).date()).first()
+                    team_id=team_id, scheduled_day=now.astimezone(timezone(timedelta(hours=8))).date()).first()
                 asyncio.run(analyze(db, team, trigger="scheduled", now=now))
                 result["skipped" if before else "created"] += 1
             except Exception as exc:

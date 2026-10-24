@@ -15,4 +15,5 @@ from app.models.models import (  # noqa: F401
     TeamMember,
     User,
 )
+from app.models.notification import Notification, NotificationRead  # noqa: F401
 from app.models.task_request import TaskRequest  # noqa: F401

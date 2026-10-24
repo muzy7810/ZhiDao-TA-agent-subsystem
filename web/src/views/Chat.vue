@@ -11,6 +11,7 @@
         <router-link to="/team" class="nav-link">👥 我的课题组</router-link>
         <router-link to="/plan" class="nav-link">📋 研究规划</router-link>
         <router-link to="/progress" class="nav-link">📈 本组进度</router-link>
+        <router-link to="/notifications" class="nav-link">🔔 站内提醒 <el-badge v-if="unreadCount" :value="unreadCount" /></router-link>
         <router-link to="/faq" class="nav-link">❓ 常见问题</router-link>
       </div>
       <el-button type="primary" class="new-btn" @click="newChat">＋ 新会话</el-button>
@@ -164,9 +165,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
-import { nextTick, onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, detail } from '../api'
+import { api, detail, http } from '../api'
 import { workflows } from '../api/workflows'
 import { streamChat } from '../api/chat'
 import { useAuthStore } from '../stores/auth'
@@ -174,6 +175,11 @@ import { useAuthStore } from '../stores/auth'
 const auth = useAuthStore()
 const router = useRouter()
 
+const unreadCount=ref(0)
+async function loadUnread(){try{unreadCount.value=(await http.get('/notifications/unread-count')).data.unread_count}catch{unreadCount.value=0}}
+let unreadTimer
+onMounted(()=>{loadUnread();unreadTimer=window.setInterval(()=>{if(document.visibilityState==='visible')loadUnread()},30000);window.addEventListener('focus',loadUnread);window.addEventListener('notifications-changed',loadUnread)})
+onUnmounted(()=>{window.clearInterval(unreadTimer);window.removeEventListener('focus',loadUnread);window.removeEventListener('notifications-changed',loadUnread)})
 const team = ref(null)
 const personas = ref([])
 const sessions = ref([])

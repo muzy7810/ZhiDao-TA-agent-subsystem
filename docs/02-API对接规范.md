@@ -169,3 +169,10 @@ FAQ统计面向教师/助教，候选审核/入库维护仅助教，候选范围
 2026-10-24新增教学风险API：GET /risks、POST /risks/scan、PATCH /risks/{id}，职责、过滤和规则见docs/18。
 
 GET /admin/scheduler（仅管理员）：enabled/running/timezone/hour/next_run_at/last_run，返回调度实际状态与最近汇总，不含教学正文或配置密钥。
+
+
+## 2026-10-24 提醒与任务书生成
+
+通知API：POST /teams/{team_id}/notify（teacher/ta，跨组404）、GET /notifications（student本人或teacher/ta指导范围）、GET /notifications/unread-count（student）、PATCH /notifications/{id}/read（student本人）。发送title1–200、content1–5000字符，request_key可选UUID；返回{id,recipients}，重试同内容幂等，冲突409，空组400。个人已读原子更新，不影响其他学生；分页参数非法422。
+
+POST /plan/generate新增mode=ai|auto|taskbook，默认ai保持旧契约；网页使用auto，无可用模型但存在显式周计划时返回200并标明generated_by=taskbook、generation_note。返回来源不可混称AI生成。完整职责、取证上限、验收事实见docs/18。

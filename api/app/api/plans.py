@@ -71,6 +71,7 @@ def _plan_out(plan: ResearchPlan, tasks: list[PlanTask]) -> dict:
         "id": plan.id,
         "version": plan.version,
         "task_book_id": plan.task_book_id,
+        "generation_note": (plan.content or {}).get("generation_note", ""),
         "generated_by": plan.generated_by,
         "created_at": plan.created_at.isoformat(),
         "tasks": [_task_out(t) for t in tasks],
@@ -245,29 +246,42 @@ async def generate_plan(
         for m, u in rows
     )
 
+    from app.services.taskbook_structure import weekly_plan
+    fallback = weekly_plan(tb.content)
+    generated_by = "ai"
+    generation_note = ""
     try:
-        if team.project_total_days:
+        if body.mode == "taskbook":
+            if not fallback:
+                raise HTTPException(400, "任务书没有可识别的W1、W2周计划，请使用AI模式或手动创建任务")
+            milestones = fallback
+            generated_by = "taskbook"
+        elif team.project_total_days:
             milestones = await plan_generator.generate_plan(tb.title, tb.content, members_desc, total_days=team.project_total_days)
         else:
             milestones = await plan_generator.generate_plan(tb.title, tb.content, members_desc)
-    except plan_generator.PlanParseError:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "AI 生成失败（输出无法解析），请重试或手动创建任务")
-    except LLMError as e:
-        # 技术细节只进后端日志，学生只看友好话术（docs/02 错误文案约定）
-        logger.error("AI 生成规划失败 team=%s task_book=%s: %s", team.id, tb.id, e)
-        if str(e) == "LLM_UNCONFIGURED":
-            raise HTTPException(
-                status.HTTP_503_SERVICE_UNAVAILABLE, "AI 生成暂未开放：服务配置缺失，请联系助教开启后再试"
-            )
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "AI 服务暂时不可用，请稍后重试；若持续失败请联系助教")
+    except (plan_generator.PlanParseError, LLMError) as exc:
+        if body.mode == "auto" and fallback:
+            milestones = fallback
+            generated_by = "taskbook"
+            generation_note = "AI不可用或输出不符合任务书周计划，已按原文提取；请核对任务与验收条件。"
+        elif isinstance(exc, plan_generator.PlanParseError):
+            raise HTTPException(502, "AI 生成失败（输出无法解析），请重试或手动创建任务")
+        elif str(exc) == "LLM_UNCONFIGURED":
+            raise HTTPException(503, "AI 生成暂未开放：服务配置缺失，请联系助教开启后再试")
+        else:
+            logger.warning("规划模型不可用 team=%s", team.id)
+            raise HTTPException(502, "AI 服务暂时不可用，请稍后重试；若持续失败请联系助教")
+    # 模型请求期间不占用组锁；落库前加锁并重新查询版本，避免并发生成同版本。
+    db.query(Team).filter(Team.id == team.id).with_for_update().one()
 
     last = db.query(func.max(ResearchPlan.version)).filter(ResearchPlan.team_id == team.id).scalar() or 0
     plan = ResearchPlan(
         team_id=team.id,
         task_book_id=tb.id,
         version=last + 1,
-        content={"milestones": milestones},
-        generated_by="ai",
+        content={"milestones": milestones, "generation_note": generation_note},
+        generated_by=generated_by,
     )
     db.add(plan)
     db.flush()
