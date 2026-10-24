@@ -14,6 +14,7 @@ http.interceptors.response.use(
     if (err.response?.status === 401) {
       localStorage.removeItem('token')
       localStorage.removeItem('user')
+      localStorage.removeItem('mustChangePassword')
       if (location.pathname !== '/login') location.href = '/login'
     }
     return Promise.reject(err)
@@ -44,7 +45,7 @@ export const api = {
   listTaskBooks: () => http.get('/taskbooks'),
   listTeamTaskBooks: (teamId) => http.get('/taskbooks', { params: { team_id: teamId } }),
   getPlan: (version) => http.get('/plan', { params: version ? { version } : {} }),
-  generatePlan: (taskBookId) => http.post('/plan/generate', { task_book_id: taskBookId }),
+  generatePlan: (taskBookId) => http.post('/plan/generate', { task_book_id: taskBookId, mode:"auto" }, {timeout:180000}),
   createTask: (data) => http.post('/plan/tasks', data),
   patchTask: (id, data) => http.patch(`/plan/tasks/${id}`, data),
   deleteTask: (id) => http.delete(`/plan/tasks/${id}`),

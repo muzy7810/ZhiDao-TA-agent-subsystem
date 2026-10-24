@@ -687,7 +687,7 @@ check("LLM 累计与按日聚合（含会诊段）", data["llm_total"]["calls"] 
       and all(d["calls"] >= 1 for d in data["llm_daily"]), str(data["llm_total"]))
 check("用户数与角色分布", data["users"]["total"] >= 8 and data["users"]["by_role"].get("student", 0) >= 7,
       str(data["users"]))
-check("存储概况覆盖 16 张表", len(data["storage"]) == 16
+check("存储概况覆盖 18 张表", len(data["storage"]) == 18
       and {s["table"] for s in data["storage"]} >= {"user", "chat_message", "agent_persona_history"})
 storage_map = {s["table"]: s["rows"] for s in data["storage"]}
 check("用户表行数与统计口径一致", storage_map["user"] == data["users"]["total"])

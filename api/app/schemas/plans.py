@@ -1,5 +1,6 @@
 """任务书 / 研究规划 / 看板任务 / 技能标签的入参模型。"""
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -14,6 +15,7 @@ class TaskBookIn(BaseModel):
 
 class PlanGenerateIn(BaseModel):
     task_book_id: int
+    mode: Literal["ai", "auto", "taskbook"] = "ai"
 
 
 class PlanTaskIn(BaseModel):

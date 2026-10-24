@@ -38,8 +38,8 @@ def normalize_role_tag(value) -> str | None:
 
 def _to_int(value, default: int) -> int:
     try:
-        return max(1, int(value))
-    except (TypeError, ValueError):
+        return min(3650, max(1, int(value)))
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -56,19 +56,22 @@ def _extract_milestones(text: str) -> list[dict]:
     except json.JSONDecodeError as e:
         raise PlanParseError("JSON 解析失败") from e
 
+    if not isinstance(data, dict):
+        raise PlanParseError("输出必须为JSON对象")
     raw = data.get("milestones")
     if not isinstance(raw, list) or not raw:
         raise PlanParseError("milestones 为空")
 
     cleaned: list[dict] = []
-    for ms in raw:
+    for ms in raw[:20]:
         if not isinstance(ms, dict):
             continue
         name = str(ms.get("name") or "").strip()
         if not name:
             continue
         tasks = []
-        for tk in ms.get("tasks") or []:
+        raw_tasks=ms.get("tasks")
+        for tk in raw_tasks[:30] if isinstance(raw_tasks,list) else []:
             if not isinstance(tk, dict):
                 continue
             tk_title = str(tk.get("title") or "").strip()
@@ -95,8 +98,8 @@ def _extract_milestones(text: str) -> list[dict]:
 
 def _build_user_prompt(title: str, content: str, members_desc: str, total_days: int = 28) -> str:
     return (
-        f"【课题任务书】{title}\n{content[:6000]}\n\n【团队成员技能】\n{members_desc}\n\n"
-        f"总工期{total_days}个自然日。请生成3~4个里程碑，每个里程碑2~5个任务，"
+        f"【课题任务书】{title}\n{content[:20000]}\n\n【团队成员技能】\n{members_desc}\n\n"
+        f"总工期{total_days}个自然日。如任务书列有W1、W2等周计划，必须逐周保留全部周次及对应交付和验收指标，不得缩减周数；否则生成3~4个里程碑。每个里程碑2~5个任务，"
         "任务分配考虑成员技能标签。"
     )
 
@@ -109,9 +112,15 @@ async def generate_plan(task_book_title: str, task_book_content: str, members_de
     ]
     last_err: Exception | None = None
     for _ in range(2):
-        text, _usage = await chat_once(messages, temperature=0.3, max_tokens=3000)
+        text, _usage = await chat_once(messages, temperature=0.3, max_tokens=6000)
         try:
-            return _extract_milestones(text)
+            milestones = _extract_milestones(text)
+            from app.services.taskbook_structure import weekly_plan
+            weeks = weekly_plan(task_book_content)
+            if weeks and (len(milestones) != len(weeks) or any(
+                not ms['name'].upper().startswith(week['name'].split(' · ')[0]) for ms,week in zip(milestones,weeks))):
+                raise PlanParseError("必须逐周保留任务书全部周计划")
+            return milestones
         except PlanParseError as e:
             last_err = e
             messages = (

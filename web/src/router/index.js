@@ -23,6 +23,8 @@ const routes = [
     meta: { roles: ['teacher', 'ta', 'admin'] },
     redirect: () => homeFor(currentUser()?.role),
     children: [
+      { path: 'risks', component: () => import('../views/RiskList.vue'), meta: { roles: ['teacher', 'ta'] } },
+      { path: 'notifications', component: () => import('../views/NotifyCenter.vue'), meta: { roles: ['teacher', 'ta'] } },
       { path: 'dashboard', component: () => import('../views/Dashboard.vue'), meta: { roles: ['teacher'] } },
       { path: 'my-teams', component: () => import('../views/Dashboard.vue'), meta: { roles: ['ta'] } },
       { path: 'teams/:teamId', component: () => import('../views/TeachingDetail.vue'), meta: { roles: ['teacher', 'ta'] } },
@@ -36,6 +38,7 @@ const routes = [
       { path: 'users', component: () => import('../views/AdminUsers.vue'), meta: { roles: ['admin'] } },
     ],
   },
+  { path: '/notifications', component: () => import('../views/NotifyCenter.vue'), meta: { roles: ['student'] } },
   { path: '/chat', component: () => import('../views/Chat.vue'), meta: { roles: ['student'] } },
   { path: '/team', component: () => import('../views/TeamView.vue'), meta: { roles: ['student'] } },
   { path: '/plan', component: () => import('../views/PlanView.vue'), meta: { roles: ['student'] } },

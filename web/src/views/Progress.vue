@@ -8,7 +8,7 @@
           <input aria-label="源码ZIP" type="file" accept=".zip" :disabled="busy" @change="file=$event.target.files[0] || null" />
           <div class="actions"><el-button type="primary" :disabled="!file || !team" :loading="busy" @click="upload">上传并分析</el-button><el-button :disabled="!data?.archive" :loading="busy" @click="refresh">重新评估</el-button></div>
           <p class="caption" v-if="data?.archive">最新源码 #{{ data.archive.id }} · {{ data.archive.filename }} · {{ data.archive.source_files }} 个源码文件 / {{ data.archive.total_source_lines }} 行</p>
-          <p class="caption" v-else>最大50 MB。请移除依赖、构建产物及敏感配置。</p>
+          <p class="caption" v-else>最大50 MB、单文件10 MB。支持训练脚本与 Notebook；请移除数据集、权重、依赖、构建产物及敏感配置。</p>
         </div>
       </section>
       <div v-if="current" class="snapshot-head"><span>{{ current.id === data?.current?.id ? '最新' : '历史' }}快照 #{{ current.id }} · {{ time(current.snapshot_at) }}</span><el-button v-if="current.id !== data?.current?.id" link @click="current=data.current">回到最新</el-button></div>
@@ -21,7 +21,7 @@
           <article><span>规划任务完成率</span><strong>{{ m.task_progress == null ? '—' : Math.round(m.task_progress*100) }}<small v-if="m.task_progress != null">%</small></strong><p>人工维护的任务状态，需与成果核对</p></article>
         </section>
         <el-alert v-if="m.warning" :title="m.warning" type="warning" :closable="false" show-icon />
-        <section class="panel"><div class="heading"><h2>01 / 工期判断</h2><span>{{ schedule.status }}</span></div><p v-if="schedule.configured">{{ schedule.start_date }} 开始 → {{ schedule.end_date }} 截止 · 快照评估日期 {{ schedule.as_of_date }}</p><p>{{ schedule.basis || '旧快照未保存工期信息' }}</p><p class="caption">时间流逝不会增加完成度。剩余天数不含今天；这是一条线性参考计划，不能代替实际里程碑安排。</p></section>
+        <section class="panel"><div class="heading"><el-alert v-for="(d,i) in current.metrics.diagnostics || []" :key="i" :title="d.path+'：'+d.issue" type="warning" :closable="false" /><h2>01 / 工期判断</h2><span>{{ schedule.status }}</span></div><p v-if="schedule.configured">{{ schedule.start_date }} 开始 → {{ schedule.end_date }} 截止 · 快照评估日期 {{ schedule.as_of_date }}</p><p>{{ schedule.basis || '旧快照未保存工期信息' }}</p><p class="caption">时间流逝不会增加完成度。剩余天数不含今天；这是一条线性参考计划，不能代替实际里程碑安排。</p></section>
         <section class="panel">
           <div class="heading"><h2>02 / 识别依据</h2><span>{{ m.algorithm_version || '旧算法' }}</span></div>
           <p class="reason">{{ current.detail }}</p>

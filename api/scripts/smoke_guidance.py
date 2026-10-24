@@ -137,4 +137,52 @@ with TestClient(app) as running:
     check("生命周期启动真实调度器", state["running"] and state["hour"] == 2 and bool(state["next_run_at"]))
 check("生命周期停止调度器", scheduler.scheduler is None)
 settings.SCHEDULER_ENABLED = False
+
+from uuid import uuid4  # noqa: E402
+
+from app.models import Notification, NotificationRead, TeamMember  # noqa: E402
+
+payload={"title":"验收提醒","content":"请核对源码和任务书，测试消息仅在临时库。","request_key":str(uuid4())}
+for role in ["student","admin"]:
+    check(role+"不能发送教学提醒",c.post("/api/v1/teams/1/notify",headers=headers[role],json=payload).status_code==403)
+check("助教不能向其他组发送",c.post(f"/api/v1/teams/{foreign_id}/notify",headers=headers["ta"],json=payload).status_code==404)
+check("空收件组不发送",c.post(f"/api/v1/teams/{foreign_id}/notify",headers=headers["teacher"],json=payload).status_code==400)
+check("空提醒正文拒绝",c.post("/api/v1/teams/1/notify",headers=headers["teacher"],json={"title":" ","content":" "}).status_code==422)
+r=c.post("/api/v1/teams/1/notify",headers=headers["ta"],json=payload)
+check("一次发送固定全组收件",r.status_code==201 and r.json()["recipients"]==3)
+notification_id=r.json()["id"]
+check("同凭据重试不重复",c.post("/api/v1/teams/1/notify",headers=headers["ta"],json=payload).json()["id"]==notification_id)
+check("同凭据不同内容冲突",c.post("/api/v1/teams/1/notify",headers=headers["ta"],json={**payload,"content":"changed"}).status_code==409)
+check("学生未读数量",c.get("/api/v1/notifications/unread-count",headers=headers["student"]).json()["unread_count"]==1)
+check("同组各自收到一条",c.get("/api/v1/notifications",headers=headers["member"]).json()["total"]==1)
+check("他组无消息",c.get("/api/v1/notifications",headers=headers["other"]).json()["total"]==0)
+check("学生不暴露收件人信息","recipients" not in c.get("/api/v1/notifications",headers=headers["student"]).json()["items"][0])
+check("他组不能标已读",c.patch(f"/api/v1/notifications/{notification_id}/read",headers=headers["other"]).status_code==404)
+r=c.patch(f"/api/v1/notifications/{notification_id}/read",headers=headers["student"])
+check("本人标已读",r.status_code==200)
+check("重复已读不改时间",c.patch(f"/api/v1/notifications/{notification_id}/read",headers=headers["student"]).json()==r.json())
+check("本人未读清零",c.get("/api/v1/notifications/unread-count",headers=headers["student"]).json()["unread_count"]==0)
+check("不影响同组其他人的未读",c.get("/api/v1/notifications/unread-count",headers=headers["member"]).json()["unread_count"]==1)
+check("未读筛选",c.get("/api/v1/notifications?unread_only=true",headers=headers["student"]).json()["total"]==0)
+check("教师可看发送记录",c.get("/api/v1/notifications",headers=headers["teacher"]).json()["total"]==1)
+check("管理员不读教学消息",c.get("/api/v1/notifications",headers=headers["admin"]).status_code==403)
+with SessionLocal() as db:
+    check("消息正文不复制",db.query(Notification).count()==1 and db.query(NotificationRead).count()==3)
+    user_id=db.query(User).filter_by(username="stu101").one().id
+    db.query(TeamMember).filter_by(student_id=user_id).update({"team_id":2})
+    db.commit()
+    check("发送审计不含正文", "测试消息" not in str(db.query(OperationLog).filter_by(action="notification_send").one().detail))
+check("转组仍保留本人历史收件",c.get("/api/v1/notifications",headers=headers["student"]).json()["total"]==1)
+
+from app.api import admin as admin_api  # noqa: E402
+
+check("健康接口",c.get("/health").status_code==200)
+check("模型探测拒绝学生",c.post("/api/v1/admin/model/test",headers=headers["student"]).status_code==403)
+check("未配置模型探测明确失败",c.post("/api/v1/admin/model/test",headers=headers["admin"]).status_code==400)
+original_probe=admin_api.chat_once
+async def probe_ok(*args,**kwargs):
+    return '{"ok":true}',{}
+admin_api.chat_once=probe_ok
+check("模型探测成功契约",c.post("/api/v1/admin/model/test",headers=headers["admin"]).json()["ok"] is True)
+admin_api.chat_once=original_probe
 print(f"RESULT: {count} passed")

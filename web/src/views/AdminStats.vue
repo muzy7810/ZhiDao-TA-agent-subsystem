@@ -3,6 +3,7 @@
     <h2 class="page-title">服务与用量</h2><p class="scope">模型连接配置与系统运行统计。下方调用量按问答消息统计，不包含规划、快照、分类和试问等全部请求，不能作为供应商账单。</p>
     <el-card shadow="never" style="margin:24px 0"><template #header>模型服务</template><p>{{ model?.local ? '本地服务' : '远程服务' }} · {{ model?.model || '状态未加载' }} · {{ model?.configured ? '已配置' : '未配置' }}</p><el-button :loading="testing" @click="probe">测试服务连接</el-button><p class="scope">测试仅发送固定验证文字。已配置状态不代表连接正常，实际响应以测试结果为准。</p></el-card>
 
+    <el-card shadow="never" style="margin:24px 0"><template #header>每日快照与风险扫描</template><p>{{ schedule?.running ? '正在运行' : schedule?.enabled ? '已启用，当前进程未运行' : '已关闭' }} · 北京时间每日 {{ schedule?.hour ?? '—' }}:00</p><p>下次执行：{{schedule?.next_run_at ? new Date(schedule.next_run_at).toLocaleString('zh-CN') : '暂无'}}</p><p>最近结果：{{schedule?.last_run ? JSON.stringify(schedule.last_run.result) : '尚无运行记录'}}</p></el-card>
     <el-row :gutter="14">
       <el-col :xs="12" :md="6">
         <el-card shadow="hover" class="stat-card">
@@ -86,6 +87,7 @@ import { computed, onMounted, ref } from 'vue'
 import { http, detail } from '../api'
 import { getAdminStats } from '../api/admin'
 
+const schedule=ref(null)
 const stats = ref({}), model = ref(null), testing = ref(false)
 async function probe(){testing.value=true;try{ElMessage.success((await http.post('/admin/model/test')).data.detail)}catch(e){ElMessage.error(detail(e,'连接测试失败'))}finally{testing.value=false}}
 const loading = ref(false)
@@ -105,6 +107,7 @@ onMounted(async () => {
     const { data } = await getAdminStats()
     stats.value = data
     model.value = (await http.get('/admin/model')).data
+    schedule.value=(await http.get('/admin/scheduler')).data
   } catch (e) {
     ElMessage.error(detail(e, '统计数据加载失败'))
   } finally {

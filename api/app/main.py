@@ -11,6 +11,7 @@ from app.api import (
     auth,
     dashboard,
     faq,
+    notifications,
     personas,
     plans,
     progress,
@@ -55,6 +56,7 @@ app.include_router(progress.progress_router, prefix=settings.API_V1_PREFIX)
 app.include_router(admin.admin_router, prefix=settings.API_V1_PREFIX)
 app.include_router(accounts.router, prefix=settings.API_V1_PREFIX)
 app.include_router(risks.router, prefix=settings.API_V1_PREFIX)
+app.include_router(notifications.router, prefix=settings.API_V1_PREFIX)
 app.include_router(task_requests.router, prefix=settings.API_V1_PREFIX)
 
 

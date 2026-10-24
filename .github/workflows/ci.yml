@@ -33,13 +33,12 @@ jobs:
         run: pip install -r api/requirements.txt ruff
       - name: Lint
         run: ruff check api/app api/scripts
-      - name: 冒烟测试（SQLite，无需 PG/LLM Key）
-        run: |
-          python api/scripts/smoke_api.py
-          python api/scripts/smoke_progress.py
-          python api/scripts/smoke_workflows.py
-          python api/scripts/smoke_roles.py
-          python api/scripts/smoke_guidance.py
+      - name: 隔离套件与全部活跃接口成功契约
+        run: python api/scripts/verify_endpoints.py --report /tmp/zhidao-api-contract.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-contract-report
+          path: /tmp/zhidao-api-contract.json
 
       - name: PostgreSQL 新库与历史版本迁移
         env:
