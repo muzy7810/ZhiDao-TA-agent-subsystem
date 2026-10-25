@@ -63,6 +63,9 @@ jobs:
       - name: 安装依赖
         working-directory: web
         run: npm ci
+      - name: 前端时间口径回归
+        working-directory: web
+        run: npm test
       - name: 构建
         working-directory: web
         run: npm run build
