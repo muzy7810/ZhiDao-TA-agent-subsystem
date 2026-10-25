@@ -5,6 +5,7 @@
 >
 > 2026-10-24：补齐风险跟进、每日源码快照与站内提醒；当前验证见docs/18和对应CI。开发阶段编号不等于API/package版本（仍为0.1.0），不是完成百分比。
 > 2026-10-25：完成认证、导入和源码证据的对抗审查；修复记录、公开课程项目实测与验证边界见[docs/19](docs/19-对抗审查与真实源码验收.md)。
+> 2026-10-25：统一四端18个页面组件、手机布局和附属表单；清单、截图与验收边界见[docs/20](docs/20-前端统一优化与验收.md)。
 
 ## 功能全景（截至 v0.4.0-dev）
 
@@ -119,6 +120,7 @@ python api/scripts/verify_endpoints.py --report api-contract-report.json
 
 ```bash
 npm ci
+npm test
 npm run build
 ```
 
