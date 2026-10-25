@@ -24,7 +24,9 @@ export const useAuthStore = defineStore('auth', {
       return data
     },
     async changePassword(oldPwd, newPwd) {
-      await api.changePassword({ old_password: oldPwd, new_password: newPwd })
+      const { data } = await api.changePassword({ old_password: oldPwd, new_password: newPwd })
+      this.token = data.access_token
+      localStorage.setItem('token', data.access_token)
       this.mustChangePassword = false
       localStorage.setItem('mustChangePassword', '0')
     },

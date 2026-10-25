@@ -97,8 +97,16 @@ def upload_archive(team_id: int, file: UploadFile = File(...), user: User = Depe
                     raise HTTPException(413, "源码ZIP不能超过50 MB")
                 output.write(block)
                 digest.update(block)
-        features = analyze_zip(path)
         previous = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
+        if previous and previous.sha256 == digest.hexdigest():
+            # Retrying an unchanged upload must not reset genuine source activity.
+            # Keep the retained bytes recoverable if a prior copy was lost/corrupt.
+            old_path = folder / previous.storage_key
+            path.replace(old_path)
+            result = {**archive_out(previous), 'reused': True}
+            db.rollback()
+            return result
+        features = analyze_zip(path)
         delta = features["total_source_lines"] - (previous.features["total_source_lines"] if previous else 0)
         row = SourceArchive(team_id=team.id, filename=filename, storage_key=key, sha256=digest.hexdigest(),
                             uploaded_by=user.id, uploaded_at=datetime.now(timezone.utc).replace(tzinfo=None),

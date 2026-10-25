@@ -61,9 +61,11 @@ r = client.get("/api/v1/teams/my")
 check("无 token 拒绝", r.status_code == 401)
 r = client.post("/api/v1/auth/change-password", headers=H, json={"old_password": "Stu@1234", "new_password": "Stu@9999"})
 check("修改密码", r.status_code == 200)
+H = {"Authorization": "Bearer " + r.json()["access_token"]}
 r = client.post("/api/v1/auth/change-password", headers=H, json={"old_password": "Stu@1234", "new_password": "Stu@8888"})
 check("旧密码校验", r.status_code == 400)
-client.post("/api/v1/auth/change-password", headers=H, json={"old_password": "Stu@9999", "new_password": "Stu@1234"})
+r = client.post("/api/v1/auth/change-password", headers=H, json={"old_password": "Stu@9999", "new_password": "Stu@1234"})
+H = {"Authorization": "Bearer " + r.json()["access_token"]}
 
 print("\n[2] 人设卡与路由")
 r = client.get("/api/v1/personas", headers=H)

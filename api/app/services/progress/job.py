@@ -1,5 +1,7 @@
 """共享的单次分析与快照落库入口，供手动刷新和后续调度任务调用。"""
+import hashlib
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy.exc import IntegrityError
 
@@ -7,6 +9,31 @@ from app.config import settings
 from app.models import PlanTask, ProgressSnapshot, ResearchPlan, SourceArchive, TaskBook, Team
 from app.services.llm_gateway import chat_once
 from app.services.progress.evaluation import build_graph
+from app.services.progress.source import FEATURE_VERSION, MAX_UPLOAD, analyze_zip
+
+
+def verified_features(archive):
+    """Check retained evidence before assessment; upgrade derived features only.
+
+    Existing snapshots contain copied evidence and are never rewritten.
+    """
+    path = Path(settings.SOURCE_ARCHIVE_DIR) / archive.storage_key
+    try:
+        digest = hashlib.sha256()
+        size = 0
+        with path.open('rb') as stream:
+            while block := stream.read(1024 * 1024):
+                size += len(block)
+                if size > MAX_UPLOAD:
+                    raise ValueError('留存源码超过限制，请重新上传')
+                digest.update(block)
+    except OSError:
+        raise ValueError('留存源码不可读取，请重新上传后再评估') from None
+    if digest.hexdigest() != archive.sha256:
+        raise ValueError('留存源码校验不一致，请重新上传后再评估')
+    if archive.features.get('feature_version') != FEATURE_VERSION:
+        archive.features = analyze_zip(path)
+    return archive.features
 
 
 def archive_out(a):
@@ -33,6 +60,7 @@ async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None, now=Non
     archive = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
     if not archive:
         raise ValueError("请先上传本地源码ZIP")
+    verified_features(archive)
     plan = db.query(ResearchPlan).filter(ResearchPlan.team_id == team.id).order_by(ResearchPlan.version.desc()).first()
     tasks = db.query(PlanTask).filter(PlanTask.plan_id == plan.id).order_by(PlanTask.id).all() if plan else []
     book = db.query(TaskBook).filter(TaskBook.team_id == team.id).order_by(TaskBook.version.desc()).first()
@@ -58,7 +86,7 @@ async def analyze_and_snapshot(db, team, trigger="manual", *, chat=None, now=Non
         "source_files": features["source_files"], "total_source_lines": features["total_source_lines"],
         "schedule": result["schedule"], "rule": result["rule"], "model": result["model"],
         "assessment_mode": "llm" if result["model"] else "rule_fallback", "warning": result["warning"],
-        "next_steps": result["next_steps"], "algorithm_version": "zip-evidence-v2",
+        "next_steps": result["next_steps"], "algorithm_version": "zip-evidence-v3",
         "evidence": {"archive": archive_out(archive), "plan_id": plan.id if plan else None,
             "plan_version": plan.version if plan else None, "plan_taskbook_id": plan.task_book_id if plan else None,
             "taskbook": taskbook, "tasks": task_data, "tree": archive.features["tree"],

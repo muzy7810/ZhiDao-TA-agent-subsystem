@@ -16,21 +16,23 @@ trace = folder / "coverage.jsonl"
 (folder / "sitecustomize.py").write_text('''import json, os
 from urllib.parse import urlsplit
 from starlette.testclient import TestClient
+from starlette.routing import compile_path
 _request = TestClient.request
 def request(self, method, url, *args, **kwargs):
     response = _request(self, method, url, *args, **kwargs)
     path = urlsplit(str(response.request.url)).path
-    for route in self.app.routes:
-        regex = getattr(route, "path_regex", None)
-        if regex and regex.fullmatch(path) and method.upper() in getattr(route, "methods", set()):
+    # Use public OpenAPI paths; newer FastAPI lazily includes child routers.
+    for route_path, methods in self.app.openapi()["paths"].items():
+        regex = compile_path(route_path)[0]
+        if regex.fullmatch(path) and method.lower() in methods:
             with open(os.environ["API_TRACE_FILE"], "a", encoding="utf-8") as f:
-                f.write(json.dumps({"method": method.upper(), "path": route.path, "status": response.status_code})+"\\n")
+                f.write(json.dumps({"method": method.upper(), "path": route_path, "status": response.status_code})+"\\n")
             break
     return response
 TestClient.request = request
 ''', encoding="utf-8")
 env = {**os.environ, "API_TRACE_FILE": str(trace), "PYTHONPATH": str(folder), "PYTHONIOENCODING": "utf-8"}
-suites = ["smoke_api", "smoke_progress", "smoke_workflows", "smoke_roles", "smoke_guidance", "smoke_taskbooks"]
+suites = ["smoke_api", "smoke_progress", "smoke_workflows", "smoke_roles", "smoke_guidance", "smoke_taskbooks", "smoke_adversarial"]
 for suite in suites:
     result = subprocess.run([sys.executable, "-X", "utf8", str(root / "api/scripts" / (suite + ".py"))],
                             cwd=root, env=env, capture_output=True, encoding="utf-8", errors="replace")

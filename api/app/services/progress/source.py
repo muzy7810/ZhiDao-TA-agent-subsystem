@@ -12,6 +12,7 @@ DomainError = ValueError
 MAX_UPLOAD = 50 * 1024 * 1024
 MAX_EXPANDED = 200 * 1024 * 1024
 MAX_FILES = 5000
+FEATURE_VERSION = 'zip-static-v3'
 SOURCE_SUFFIXES = {'.py', '.ipynb', '.js', '.ts', '.tsx', '.jsx', '.vue', '.java', '.go', '.rs', '.c', '.cpp', '.h', '.cs', '.sql', '.html', '.css', '.scss', '.sh'}
 EXCLUDED = {'node_modules', 'vendor', 'dist', 'build', '.venv', 'venv', '__pycache__', 'coverage', '.git', '__macosx'}
 
@@ -52,14 +53,16 @@ def analyze_zip(path):
             roots = {name.split('/')[0] for _, name in files}
             common_code_dirs = {'api', 'apis', 'routes', 'controllers', 'src', 'model', 'models', 'tests', 'test', 'docs', 'design', 'app'}
             strip_root = len(roots) == 1 and not roots.intersection(common_code_dirs) and all('/' in name for _, name in files)
-            tree, manifest = [], {}
+            tree, manifest, eligible = [], {}, set()
+            nonempty_configs = set()
             skipped = 0
             code_evidence, diagnostics = [], []
             model_paths = []
             for entry, name in files:
                 name = name.split('/', 1)[1] if strip_root else name
                 tree.append(name)
-                if PurePosixPath(name).suffix.lower() not in SOURCE_SUFFIXES:
+                deployment_file = PurePosixPath(name.lower()).name in {'dockerfile', 'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'}
+                if PurePosixPath(name).suffix.lower() not in SOURCE_SUFFIXES and not deployment_file:
                     continue
                 raw = archive.read(entry)
                 try:
@@ -68,6 +71,10 @@ def analyze_zip(path):
                         raise UnicodeError()
                 except UnicodeError:
                     skipped += 1
+                    continue
+                if deployment_file:
+                    if any(line.strip() and not line.lstrip().startswith('#') for line in content.splitlines()):
+                        nonempty_configs.add(name)
                     continue
                 if name.lower().endswith('.ipynb'):
                     try:
@@ -80,7 +87,11 @@ def analyze_zip(path):
                 signal = inspect_code(name, content)
                 if signal['syntax_status'] in {'parse_error','incomplete'}:
                     diagnostics.append({'path':name,'issue':'Python语法未通过静态解析或片段不完整；未运行源码'})
-                if signal['ml_structure']:
+                if not signal['has_implementation'] and signal['syntax_status'] not in {'parse_error', 'incomplete'}:
+                    diagnostics.append({'path': name, 'issue': '仅有注释、导入或占位声明，未作为有效实现结构计分'})
+                if signal['has_implementation'] and signal['syntax_status'] not in {'parse_error', 'incomplete'}:
+                    eligible.add(name)
+                if signal['ml_structure'] and name in eligible:
                     model_paths.append(name)
                 if len(code_evidence) < 12:
                     code_evidence.append(signal)
@@ -102,13 +113,16 @@ def analyze_zip(path):
             }
             marker_paths = {key: sorted(p for p in tree if predicate(p.lower()))[:20] for key, predicate in predicates.items()}
             for kind in ('api', 'model', 'test'):
-                marker_paths[kind] = sorted(p for p in manifest if predicates[kind](p.lower()))[:20]
+                marker_paths[kind] = sorted(p for p in eligible if predicates[kind](p.lower()))[:20]
                 markers[kind] = bool(marker_paths[kind])
+            marker_paths['deploy'] = sorted(nonempty_configs)[:20]
+            markers['deploy'] = bool(nonempty_configs)
             if model_paths:
                 markers['model'] = True
                 marker_paths['model'] = sorted(set(marker_paths['model'] + model_paths))[:20]
-            marker_paths['source'] = sorted(manifest)[:20]
-            return {'file_count': len(tree), 'source_files': len(manifest),
+            marker_paths['source'] = sorted(eligible)[:20]
+            return {'feature_version': FEATURE_VERSION, 'file_count': len(tree), 'source_files': len(manifest),
+                    'analyzable_source_files': len(eligible),
                     'total_source_lines': sum(f['lines'] for f in manifest.values()),
                     'skipped_non_utf8_or_binary': skipped, 'code_evidence': code_evidence, 'diagnostics': diagnostics[:30],
                     'static_only': True, 'code_evidence_truncated': len(manifest) > len(code_evidence), 'markers': markers, 'marker_paths': marker_paths,

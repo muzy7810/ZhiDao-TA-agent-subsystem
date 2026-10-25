@@ -17,7 +17,7 @@ from app.core.security import hash_password
 from app.database import get_db
 from app.models import OperationLog, Team, TeamMember, User
 from app.schemas.plans import SkillTagsIn
-from app.services.team_import import REQUIRED_COLUMNS, parse_workbook
+from app.services.team_import import MAX_BYTES, REQUIRED_COLUMNS, parse_workbook
 
 router = APIRouter(prefix="/teams", tags=["teams"])
 
@@ -56,16 +56,21 @@ def download_template(user: User = Depends(require_roles("teacher"))):
 
 
 @router.post("/import")
-async def import_teams(
+def import_teams(
     file: UploadFile,
     request: Request,
     user: User = Depends(require_roles("teacher")),
     db: Session = Depends(get_db),
 ):
     """Excel 批量建组。组号已存在 = 更新该组（名单以本次为准，保留已有技能标签）。"""
-    data = await file.read()
+    try:
+        data = file.file.read(MAX_BYTES + 1)
+    finally:
+        file.file.close()
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "未收到文件内容")
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "课题组表格不能超过2 MB")
     groups, errors, warnings, skipped_team_nos = parse_workbook(data)
     total_teams = len(groups) + len(set(skipped_team_nos))  # 文件中尝试导入的全部组
 

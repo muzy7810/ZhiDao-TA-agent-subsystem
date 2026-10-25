@@ -4,6 +4,7 @@
 > 当前开发阶段 **v0.4.0-dev** · 学生 / 助教 / 教师 / 管理员四类角色
 >
 > 2026-10-24：补齐风险跟进、每日源码快照与站内提醒；当前验证见docs/18和对应CI。开发阶段编号不等于API/package版本（仍为0.1.0），不是完成百分比。
+> 2026-10-25：完成认证、导入和源码证据的对抗审查；修复记录、公开课程项目实测与验证边界见[docs/19](docs/19-对抗审查与真实源码验收.md)。
 
 ## 功能全景（截至 v0.4.0-dev）
 
@@ -32,7 +33,7 @@
 
 ## 快速启动
 
-Docker 路径需要 Docker Compose；免 Docker 开发建议 Python 3.11、Node.js 20（与 CI 一致）。进度感知另需服务端安装 Git 可执行文件；当前 API Dockerfile 未显式安装 Git，运行该功能前需自行确认容器环境。
+Docker 路径需要 Docker Compose；免 Docker 开发建议 Python 3.11、Node.js 20（与 CI 一致）。当前 ZIP 进度入口不依赖服务端 Git；历史 Git 分析脚本和外部仓库验收脚本另需 Git 可执行文件。
 
 
 ```bash
@@ -73,7 +74,7 @@ npm run dev
 ### 配置说明
 
 - `DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL`：问答、规划与进度分析使用的模型服务。
-- `SECRET_KEY`：JWT 签名密钥，部署时替换示例值；`CORS_ORIGINS` 按前端地址配置。
+- `SECRET_KEY`：部署时配置至少32字节的随机稳定签名密钥。缺失、过短或公开模板值会改用进程内随机密钥，重启后需重新登录；部署保持单API worker。`CORS_ORIGINS` 按前端地址配置。
 - Compose 的数据库账号、映射端口由根目录环境文件配置；本地 SQLite 通过 `DATABASE_URL` 指定。
 - 无 LLM Key 仍可运行无需模型的管理操作与冒烟测试；AI 对话/规划不可视为可用，进度分析可回退规则层。
 
@@ -110,6 +111,7 @@ python api/scripts/smoke_workflows.py
 python api/scripts/smoke_roles.py
 python api/scripts/smoke_guidance.py
 python api/scripts/smoke_taskbooks.py
+python api/scripts/smoke_adversarial.py
 python api/scripts/verify_endpoints.py --report api-contract-report.json
 ```
 
@@ -120,7 +122,7 @@ npm ci
 npm run build
 ```
 
-CI 使用 Python 3.11 / Node.js 20，运行后端lint、六组隔离套件与59个活跃接口成功契约、PostgreSQL迁移检查和前端构建。SQLite 冒烟不要求 PostgreSQL 或真实 LLM Key，不能替代真实 AI 服务、生产 Compose 或真机交互验收。历史部署与演示记录见 docs/09、docs/10；以对应提交和环境为准。
+CI 使用 Python 3.11 / Node.js 20，运行后端lint、七组隔离套件与59个活跃接口成功契约、PostgreSQL迁移及并发检查和前端构建。SQLite 冒烟不要求 PostgreSQL 或真实 LLM Key，不能替代真实 AI 服务、生产 Compose 或真机交互验收。外部源码的真实模型验收需手动运行 `api/scripts/audit_student_projects.py`，参数及边界见docs/19。历史部署与演示记录见 docs/09、docs/10；以对应提交和环境为准。
 
 ## 团队协作（新成员从这里开始）
 

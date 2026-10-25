@@ -1,5 +1,7 @@
 """全局配置：全部经环境变量注入，Key 不落库。"""
+import logging
 import os
+import secrets
 from pathlib import Path
 
 
@@ -23,6 +25,18 @@ def _load_env_file() -> None:
 _load_env_file()
 
 
+def _signing_key():
+    value = os.getenv("SECRET_KEY", "").strip()
+    if len(value.encode("utf-8")) < 32 or value in {
+        "dev-secret-change-me-in-prod", "change-me-to-a-random-string",
+    }:
+        # Never accept a publicly documented key, even in a developer instance.
+        # This fallback is process-local; deployments must configure a stable random key.
+        logging.getLogger(__name__).warning("签名密钥未安全配置，使用临时随机密钥；服务重启后需重新登录")
+        return secrets.token_urlsafe(48)
+    return value
+
+
 def _split_origins(v: str) -> list[str]:
     return [x.strip() for x in v.split(",") if x.strip()]
 
@@ -31,7 +45,7 @@ class Settings:
     APP_NAME: str = "智导·多智能体智能助教子系统"
     API_V1_PREFIX: str = "/api/v1"
 
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-change-me-in-prod")
+    SECRET_KEY: str = _signing_key()
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "720"))
 
