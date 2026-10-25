@@ -11,6 +11,13 @@
     >
 
     <div class="el-main" v-loading="loading">
+      <el-alert
+        v-if="loadError"
+        :title="loadError"
+        type="error"
+        :closable="false"
+      />
+      <el-button v-if="loadError" @click="loadTeam">重新加载课题组</el-button>
       <ProjectSetup
         v-if="myTeam"
         :team-id="myTeam.id"
@@ -54,13 +61,13 @@
           </div>
         </template>
         <el-empty
-          v-else
+          v-else-if="!loading && !loadError"
           description="尚未加入课题组，请联系教师完成教学编组"
           :image-size="60"
         />
       </el-card>
 
-      <el-card class="card" shadow="never">
+      <el-card v-if="myTeam" class="card" shadow="never">
         <template #header>成员（{{ members.length }}）</template>
         <el-table :data="members" size="small">
           <el-table-column label="姓名" width="140">
@@ -89,7 +96,7 @@
         </el-table>
       </el-card>
 
-      <el-card class="card" shadow="never">
+      <el-card v-if="myTeam" class="card" shadow="never">
         <template #header>
           课题任务书
           <span class="header-hint">组长录入；全组可回看历史版本</span>
@@ -229,6 +236,7 @@ const PRESET_TAGS = [
 ];
 
 const loading = ref(false);
+const loadError = ref("");
 const myTeam = ref(null);
 const members = ref([]);
 const isLeader = ref(false);
@@ -278,11 +286,19 @@ const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
 const render = (text) => md.render(text || "");
 const fmtTime = formatTime;
 
-onMounted(async () => {
+async function loadTeam() {
   loading.value = true;
+  loadError.value = "";
   try {
     const { data } = await api.getMyTeam();
     const t = data.teams[0];
+    myTeam.value = t || null;
+    if (!t) {
+      members.value = [];
+      taskBooks.value = [];
+      isLeader.value = false;
+      return;
+    }
     if (t) {
       myTeam.value = t;
       members.value = t.members;
@@ -295,11 +311,12 @@ onMounted(async () => {
     editingTb.value = false;
     isLeader.value = isLeader.value || tbResp.data.is_leader;
   } catch (e) {
-    ElMessage.error(detail(e, "数据加载失败"));
+    loadError.value = detail(e, "课题组数据加载失败，请重试");
   } finally {
     loading.value = false;
   }
-});
+}
+onMounted(loadTeam);
 
 async function saveTags() {
   savingTags.value = true;
@@ -319,14 +336,14 @@ async function reloadTaskBooks() {
   try {
     taskBooks.value = (await api.listTaskBooks()).data.items;
   } catch (e) {
-    ElMessage.error(detail(e, "项目书列表刷新失败"));
+    loadError.value = detail(e, "任务书列表刷新失败，请重新加载课题组");
   }
 }
 
 async function saveTaskBook() {
   savingTb.value = true;
   try {
-    await api.createTaskBook({
+    const { data } = await api.createTaskBook({
       title: tbTitle.value.trim(),
       content: tbContent.value,
     });
@@ -334,8 +351,10 @@ async function saveTaskBook() {
     editingTb.value = false;
     tbTitle.value = "";
     tbContent.value = "";
-    const tbResp = await api.listTaskBooks();
-    taskBooks.value = tbResp.data.items;
+    taskBooks.value = [
+      data,
+      ...taskBooks.value.filter((book) => book.id !== data.id),
+    ];
   } catch (e) {
     ElMessage.error(detail(e, "录入失败"));
   } finally {
