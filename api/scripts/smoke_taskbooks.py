@@ -64,12 +64,12 @@ teacher = login("teacher001", "Teacher@123")
 ta = login("ta001", "Ta@123456")
 topics = ["图像分类与轻量化", "金融文本情感分析", "多智能体资源推荐"]
 sources = [
-    {"train.py": "import torch\ndef build_cnn(): pass\ndef train(): pass\n",
-     "compression/quantize.py": "def prune_and_quantize(): pass\n", "tests/test_model.py": "def test_shape(): assert True\n"},
+    {"train.py": "import torch\ndef build_cnn(): return torch.nn.Linear(4, 2)\ndef train(): return build_cnn()\n",
+     "compression/quantize.py": "def prune_and_quantize(model): return model\n", "tests/test_model.py": "def test_shape(): assert True\n"},
     {"finetune.ipynb": json.dumps({"cells": [{"cell_type": "code", "source": ["from transformers import AutoModel\n", "def finetune(): pass\n"],
-                                               "outputs": [{"text": "this output is ignored"}]}]}),
+                                               "outputs": [{"text": "this output is ignored"}]}]}).replace("def finetune(): pass", "def finetune(): return AutoModel"),
      "data/clean.py": "def clean_text(): pass\n"},
-    {"agents/recommender.py": "class ProfileAgent: pass\ndef q_learning(): pass\n",
+    {"agents/recommender.py": "class ProfileAgent:\n    def profile(self): return {}\ndef q_learning(): return 0\n",
      "tests/test_recommender.py": "def test_recommend(): assert True\n"}]
 for i, topic in enumerate(topics):
     if args.files:
@@ -131,7 +131,7 @@ with zipfile.ZipFile(folder / "malformed.zip", "w") as z:
     z.writestr("broken.ipynb", "not json")
     z.writestr("broken.py", "def invalid syntax(")
     z.writestr("empty.py", "")
-    z.writestr("valid_magic.ipynb", json.dumps({"cells":[{"cell_type":"code","source":["%matplotlib inline\n","import torch\n","def train(): pass\n"]},{"cell_type":"code","source":["%%bash\n","echo should_not_run\n"]}]}))
+    z.writestr("valid_magic.ipynb", json.dumps({"cells":[{"cell_type":"code","source":["%matplotlib inline\n","import torch\n","def train(): return torch.nn.Linear(2, 1)\n"]},{"cell_type":"code","source":["%%bash\n","echo should_not_run\n"]}]}))
 features = analyze_zip(folder / "malformed.zip")
 check("坏Notebook和语法反馈", len(features["diagnostics"]) == 2 and features["source_files"] == 2)
 check("Notebook魔法命令不误报", not any(d['path']=='valid_magic.ipynb' for d in features['diagnostics']) and any(e['path']=='valid_magic.ipynb' and e['syntax_status']=='parsed' for e in features['code_evidence']))

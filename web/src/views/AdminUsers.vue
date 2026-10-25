@@ -206,10 +206,7 @@ async function reset() {
   try {
     const own = resetTarget.value.id === auth.user?.id
     if (own)
-      await api.changePassword({
-        old_password: oldPassword.value,
-        new_password: password.value,
-      })
+      await auth.changePassword(oldPassword.value, password.value)
     else await workflows.resetPassword(resetTarget.value.id, password.value)
     resetVisible.value = false
     password.value = ''

@@ -82,7 +82,7 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | POST | /api/v1/auth/login | 公开 | 登录，返回 token + must_change_password |
-| POST | /api/v1/auth/change-password | 登录 | 改密（首登强制） |
+| POST | /api/v1/auth/change-password | 登录 | 改密（首登强制），撤销全部旧凭证并返回替换token |
 | GET | /api/v1/teams/my | 登录 | 学生→本组；助教→所带组；教师→全部 |
 | GET | /api/v1/personas | 登录 | 9 张人设卡公开信息（不含 prompt 正文） |
 | GET | /api/v1/personas/manage | ta/teacher | 人设卡管理列表（含 system_prompt、版本号与版本历史） |
@@ -147,7 +147,7 @@ SSE 新增 `notice` 事件，形如 `{"roles":["backend","frontend"],"mismatch":
 
 ## 2026-10-23 源码与项目基线集成
 
-- `POST /progress/{team_id}/archives`：本组学生上传ZIP（50MB），返回201及id、filename、sha256、source_files、total_source_lines、net_lines_delta、uploaded_at。
+- `POST /progress/{team_id}/archives`：本组学生上传ZIP（50MB），返回201及id、filename、sha256、source_files、total_source_lines、net_lines_delta、uploaded_at。与最新版本SHA256相同则返回原记录并增加 `reused: true`，不增加版本、不刷新上传时间；可修复同版本留存文件。
 - `PUT /progress/{team_id}/schedule`：仅组长，`{start_date: YYYY-MM-DD, total_days: 1..3650整数}`；工期不能改写旧快照。
 - `POST /taskbooks/upload`：组长multipart文件、title、start_date、total_days，原子创建项目书新版本与工期，返回来源哈希，原文件不保留。
 - `POST /progress/{team_id}/refresh`：使用最新ZIP、任务书和规划生成快照；无ZIP400；模型不可用返回200规则快照及warning。
@@ -176,3 +176,9 @@ GET /admin/scheduler（仅管理员）：enabled/running/timezone/hour/next_run_
 通知API：POST /teams/{team_id}/notify（teacher/ta，跨组404）、GET /notifications（student本人或teacher/ta指导范围）、GET /notifications/unread-count（student）、PATCH /notifications/{id}/read（student本人）。发送title1–200、content1–5000字符，request_key可选UUID；返回{id,recipients}，重试同内容幂等，冲突409，空组400。个人已读原子更新，不影响其他学生；分页参数非法422。
 
 POST /plan/generate新增mode=ai|auto|taskbook，默认ai保持旧契约；网页使用auto，无可用模型但存在显式周计划时返回200并标明generated_by=taskbook、generation_note。返回来源不可混称AI生成。完整职责、取证上限、验收事实见docs/18。
+
+## 2026-10-25 对抗审查契约增补
+
+- `POST /auth/change-password` 成功返回 `{ok:true, access_token, token_type:"bearer", must_change_password:false}`。客户端立即替换旧token；所有其他旧会话下次请求返回401。JWT必须包含sub/exp/iat/ver，非法身份、类型或版本返回401。
+- `POST /teams/import` 仍仅教师开放；上方历史表格中的teacher/ta/admin描述已被docs/17替代。xlsx最多2MB、1000行成员、32列，展开最多20MB/2000条目；拒绝公式及超长字段；表头可调序。超过原文件大小返回413，其他解析问题沿用原导入错误明细。
+- 进度刷新会验证留存ZIP哈希，丢失或损坏返回400并提示重新上传。派生特征升级不改旧快照。`source_files`保留非空可解码源码数量口径；服务端留存特征的`analyzable_source_files`控制参与结构计分的文件数；响应通过rule.checks和diagnostics解释排除的语法异常或占位声明。详见docs/19。

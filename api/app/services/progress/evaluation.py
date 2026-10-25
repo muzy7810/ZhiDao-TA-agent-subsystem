@@ -52,23 +52,24 @@ def schedule_status(start, total, now, progress=None):
 def rule_judgement(features, task_progress=None):
     points = 0
     checks = []
+    eligible = features.get('analyzable_source_files', features['source_files'])
     for key, label, weight in [("source", "有效源码", 30), ("api", "接口结构", 10),
                                 ("model", "模型/算法结构", 10), ("test", "测试文件", 10),
                                 ("deploy", "部署配置", 5)]:
         paths = features.get("marker_paths", {}).get(key, [])
-        found = features["source_files"] > 0 if key == "source" else features["markers"][key]
-        awarded = weight if found and features["source_files"] else 0
+        found = eligible > 0 if key == "source" else features["markers"][key]
+        awarded = weight if found and eligible else 0
         points += awarded
         checks.append({"label": label, "found": bool(found), "points": awarded,
                        "maximum": weight, "paths": paths[:8],
                        "limitation": "静态结构信号，不证明功能已实现或运行通过"})
     design = features["markers"]["design"]
-    if not features["source_files"] and design:
+    if not eligible and design:
         points = 15
     checks.append({"label": "设计文档", "found": design, "points": 15 if points == 15 else 0,
                    "maximum": 15, "paths": features.get("marker_paths", {}).get("design", [])[:8],
                    "limitation": "仅在没有源码时计15分，不与源码分叠加"})
-    stage = "开发" if features["source_files"] else "设计" if design else "规划"
+    stage = "开发" if eligible else "设计" if design else "规划"
     score = round((points + 100 * task_progress) / 2, 2) if task_progress is not None else points
     return {"stage": stage, "progress": score, "structure_score": points, "checks": checks,
             "formula": "规则=任务自报完成率×50%+结构代理分×50%" if task_progress is not None else "无任务基线，规则=结构代理分"}

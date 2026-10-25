@@ -1,4 +1,5 @@
 import datetime
+import re
 
 import jwt
 from passlib.context import CryptContext
@@ -33,6 +34,17 @@ def create_access_token(user_id: int, role: str, auth_version: int = 0) -> str:
 
 def decode_token(token: str) -> dict | None:
     try:
-        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-    except jwt.PyJWTError:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM],
+                             options={"require": ["sub", "exp", "iat", "ver"]})
+        subject = payload.get("sub")
+        if not isinstance(subject, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", subject):
+            return None
+        if int(subject) > 9223372036854775807:
+            return None
+        if type(payload.get("ver")) is not int or payload["ver"] < 0:
+            return None
+        if any(type(payload[k]) not in (int, float) for k in ("iat", "exp")):
+            return None
+        return payload
+    except (jwt.PyJWTError, TypeError, ValueError, OverflowError):
         return None

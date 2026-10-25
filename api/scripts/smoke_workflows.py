@@ -75,20 +75,19 @@ def login(name, password):
             "first-login business gate " + name,
             c.get("/api/v1/personas", headers=h).status_code == 403,
         )
-        check(
-            "initial password change " + name,
-            c.post(
+        changed = c.post(
                 "/api/v1/auth/change-password",
                 headers=h,
                 json={"old_password": password, "new_password": password + "_changed"},
-            ).status_code
-            == 200,
-        )
-        c.post(
+            )
+        check("initial password change " + name, changed.status_code == 200)
+        h = {"Authorization": "Bearer " + changed.json()["access_token"]}
+        changed = c.post(
             "/api/v1/auth/change-password",
             headers=h,
             json={"old_password": password + "_changed", "new_password": password},
         )
+        h = {"Authorization": "Bearer " + changed.json()["access_token"]}
         check(
             "password gate released " + name,
             c.get("/api/v1/personas", headers=h).status_code == 200,

@@ -4,11 +4,14 @@
 返回三段：通过校验的组列表 / 错误明细（行级+组级）/ 警告（不阻断）。
 """
 import io
+import zipfile
+from itertools import islice
 
 from openpyxl import load_workbook
 
 REQUIRED_COLUMNS = ["组号", "组名", "学号", "姓名", "是否组长", "助教工号"]
 _LEADER_TRUE = {"是", "y", "yes", "true", "1", "组长"}
+MAX_BYTES = 2 * 1024 * 1024
 
 
 def cell_str(value) -> str:
@@ -38,14 +41,29 @@ def parse_workbook(data: bytes) -> tuple[list[dict], list[dict], list[str], list
     valid_groups 元素：{team_no, name, ta_username, members:[{username, real_name, is_leader}], rows}
     skipped_team_nos：解析阶段即失败（组名/组长/助教列不合规）而未进入落库的组号。
     """
+    if not data or len(data) > MAX_BYTES:
+        return [], [_err('', 0, '课题组表格不能为空，且不能超过2 MB')], [], []
+    wb = None
     try:
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > 2000 or sum(e.file_size for e in entries) > 20 * 1024 * 1024:
+                return [], [_err('', 0, '表格展开内容过大，请拆分导入')], [], []
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+        ws = wb.worksheets[0]
+        if (ws.max_column or 0) > 32 or (ws.max_row or 0) > 1001:
+            return [], [_err('', 0, '表格最多1000行成员、32列，请清除多余格式后重试')], [], []
+        # Never materialise an unbounded sheet, including forged dimensions.
+        rows = [list(r) for r in islice(ws.iter_rows(max_col=32, values_only=True), 1002)]
+        if len(rows) > 1001:
+            return [], [_err('', 0, '表格最多1000行成员')], [], []
+        if any(isinstance(value, str) and value.startswith('=') for row in rows for value in row):
+            return [], [_err('', 0, '请将公式转换为文本后导入')], [], []
     except Exception:
         return [], [_err("", 0, "无法解析 Excel 文件，请下载并使用系统提供的模板")], [], []
-
-    ws = wb.worksheets[0]
-    rows = [list(r) for r in ws.iter_rows(values_only=True)]
-    wb.close()
+    finally:
+        if wb:
+            wb.close()
 
     if not rows or not any(cell_str(c) for c in rows[0]):
         return [], [_err("", 0, "文件内容为空")], [], []
@@ -54,7 +72,7 @@ def parse_workbook(data: bytes) -> tuple[list[dict], list[dict], list[str], list
     missing = [c for c in REQUIRED_COLUMNS if c not in header]
     if missing:
         return [], [_err("", 1, f"表头缺少必需列：{'、'.join(missing)}，请使用系统模板")], [], []
-    idx = {name: i for i, name in enumerate(REQUIRED_COLUMNS)}
+    idx = {name: header.index(name) for name in REQUIRED_COLUMNS}
 
     data_rows = rows[1:]
     if not any(any(cell_str(c) for c in r) for r in data_rows):
@@ -69,6 +87,9 @@ def parse_workbook(data: bytes) -> tuple[list[dict], list[dict], list[str], list
         values = {name: cell_str(row[idx[name]]) if idx[name] < len(row) else "" for name in REQUIRED_COLUMNS}
         if not any(values.values()):
             continue  # 全空行
+        limits = {'组号': 20, '组名': 100, '学号': 50, '姓名': 50, '助教工号': 50, '是否组长': 10}
+        if any(len(values[key]) > limit for key, limit in limits.items()):
+            return [], [_err('', rowno, '单元格文字过长，请按模板填写')], [], []
         team_no, username = values["组号"], values["学号"]
         if not team_no:
             errors.append(_err("", rowno, "组号为空"))

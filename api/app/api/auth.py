@@ -43,10 +43,13 @@ def change_password(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    # Recheck under lock: concurrent resets/changes must not overwrite each other.
+    user = db.query(User).filter_by(id=user.id).populate_existing().with_for_update().one()
     if not verify_password(body.old_password, user.password_hash):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "原密码不正确")
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
+    user.auth_version += 1
     db.add(
         OperationLog(
             user_id=user.id,
@@ -56,4 +59,5 @@ def change_password(
         )
     )
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "access_token": create_access_token(user.id, user.role, user.auth_version),
+            "token_type": "bearer", "must_change_password": False}

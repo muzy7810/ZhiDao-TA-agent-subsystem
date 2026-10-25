@@ -45,6 +45,13 @@ jobs:
           MIGRATION_TEST_URL: postgresql+psycopg://postgres:ci-test-only@127.0.0.1:5432/zhidao_test
         run: python api/scripts/smoke_migrations_pg.py
 
+      - name: PostgreSQL 对抗并发回归
+        env:
+          ADVERSARIAL_PG_URL: postgresql+psycopg://postgres:ci-test-only@127.0.0.1:5432/zhidao_adversarial
+        run: |
+          python -c "import psycopg; c=psycopg.connect(host='127.0.0.1', user='postgres', password='ci-test-only', dbname='postgres', autocommit=True); c.execute('CREATE DATABASE zhidao_adversarial'); c.close()"
+          python api/scripts/smoke_concurrency_pg.py
+
   frontend:
     name: 前端（构建）
     runs-on: ubuntu-latest
@@ -55,7 +62,7 @@ jobs:
           node-version: "20"
       - name: 安装依赖
         working-directory: web
-        run: npm install
+        run: npm ci
       - name: 构建
         working-directory: web
         run: npm run build
