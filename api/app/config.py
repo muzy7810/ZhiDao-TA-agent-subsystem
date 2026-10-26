@@ -29,7 +29,9 @@ def _signing_key():
     value = os.getenv("SECRET_KEY", "").strip()
     if len(value.encode("utf-8")) < 32 or value in {
         "dev-secret-change-me-in-prod", "change-me-to-a-random-string",
-    }:
+    } or len(set(value)) < 10:
+        if os.getenv("APP_ENV", "development") == "production":
+            raise RuntimeError("生产环境必须设置至少32字节的随机 SECRET_KEY")
         # Never accept a publicly documented key, even in a developer instance.
         # This fallback is process-local; deployments must configure a stable random key.
         logging.getLogger(__name__).warning("签名密钥未安全配置，使用临时随机密钥；服务重启后需重新登录")
@@ -42,6 +44,7 @@ def _split_origins(v: str) -> list[str]:
 
 
 class Settings:
+    APP_ENV: str = os.getenv("APP_ENV", "development")
     APP_NAME: str = "智导·多智能体智能助教子系统"
     API_V1_PREFIX: str = "/api/v1"
 
@@ -74,3 +77,27 @@ class Settings:
 
 
 settings = Settings()
+
+
+def validate_production() -> None:
+    if settings.APP_ENV not in {"development", "test", "production"}:
+        raise RuntimeError("APP_ENV 必须为 development、test 或 production")
+    if settings.APP_ENV != "production":
+        return
+    from sqlalchemy.engine import make_url
+    url = make_url(settings.DATABASE_URL)
+    if url.get_backend_name() != "postgresql" or not url.password or (
+        len(url.password) < 16 or url.password.startswith("change-me") or len(set(url.password)) < 8
+    ):
+        raise RuntimeError("生产环境必须使用 PostgreSQL 并配置随机数据库密码")
+    if not settings.CORS_ORIGINS or any(
+        not origin.startswith("https://") or "*" in origin for origin in settings.CORS_ORIGINS
+    ):
+        raise RuntimeError("生产环境 CORS_ORIGINS 必须显式设置为 HTTPS 站点")
+    if not settings.LLM_LOCAL and (
+        not settings.DEEPSEEK_API_KEY or "xxxxxxxx" in settings.DEEPSEEK_API_KEY
+    ):
+        raise RuntimeError("生产环境必须配置有效模型密钥或显式启用本地模型")
+
+
+validate_production()

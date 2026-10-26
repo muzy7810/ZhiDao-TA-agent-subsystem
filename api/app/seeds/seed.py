@@ -3,9 +3,12 @@
 幂等：按唯一键（username / role_code / team_no）判断，已存在则跳过。
 运行：python -m app.seeds.seed（容器启动时自动执行）
 """
+import os
+
 from sqlalchemy.orm import Session
 
-from app.core.security import hash_password
+from app.config import settings
+from app.core.security import hash_password, verify_password
 from app.database import SessionLocal
 from app.models import AgentPersona, Team, TeamMember, User
 from app.seeds.persona_prompts import PERSONA_SEEDS
@@ -45,6 +48,9 @@ TEAMS = [
 
 
 def seed(db: Session) -> None:
+    if settings.APP_ENV == "production":
+        seed_production(db)
+        return
     # ---- 用户 ----
     users: dict[str, User] = {}
     for username, password in DEMO_ACCOUNTS.items():
@@ -104,14 +110,34 @@ def seed(db: Session) -> None:
     db.commit()
 
 
+def seed_production(db: Session) -> None:
+    # Never recreate demo accounts or reset an existing administrator's password.
+    for user in db.query(User).filter(User.status == "active").yield_per(100):
+        if any(verify_password(password, user.password_hash)
+               for password in {*DEMO_ACCOUNTS.values(), "Zd@" + user.username[-6:]}):
+            raise RuntimeError("发现仍使用公开演示密码的启用账号，请先修改密码或停用账号")
+    if not db.query(User).filter_by(role="admin", status="active").first():
+        username = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "").strip()
+        password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+        if (not username or len(username) > 50 or len(password) < 16 or len(password) > 128
+                or len(set(password)) < 10 or password.startswith("change-me")
+                or password in DEMO_ACCOUNTS.values()):
+            raise RuntimeError("首次生产启动必须设置 BOOTSTRAP_ADMIN_USERNAME 和随机初始密码（16至128位）")
+        if db.query(User).filter_by(username=username).first():
+            raise RuntimeError("初始化管理员用户名已被占用，请选择新用户名")
+        db.add(User(username=username, real_name="系统管理员", role="admin",
+                    password_hash=hash_password(password), must_change_password=True))
+    for p in PERSONA_SEEDS:
+        if not db.query(AgentPersona).filter_by(role_code=p["role_code"]).first():
+            db.add(AgentPersona(**p))
+    db.commit()
+
+
 def main() -> None:
     db = SessionLocal()
     try:
         seed(db)
         print("[seed] done.")
-        print("[seed] 演示账号（首次部署请尽快修改密码）：")
-        for username, password in DEMO_ACCOUNTS.items():
-            print(f"        {username:<12} {password}")
     finally:
         db.close()
 

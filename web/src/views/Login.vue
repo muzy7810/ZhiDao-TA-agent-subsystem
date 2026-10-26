@@ -110,7 +110,7 @@
             autocomplete="new-password"
             type="password"
             show-password
-            placeholder="至少 6 位"
+            placeholder="建议至少 12 位，避免重复字符和示例密码"
           />
         </el-form-item>
         <el-form-item label="确认新密码">

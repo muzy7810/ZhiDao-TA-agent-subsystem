@@ -2,18 +2,24 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.config import settings
+from app.core.rate_limit import login_limiter
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_db
 from app.models import OperationLog, User
 from app.schemas.auth import ChangePasswordIn, LoginIn, LoginOut, UserOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+_DUMMY_HASH = hash_password("unused-auth-timing-placeholder")
 
 
 @router.post("/login", response_model=LoginOut)
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
+    if settings.APP_ENV == "production":
+        login_limiter.check(request.client.host if request.client else "unknown", body.username)
     user = db.query(User).filter(User.username == body.username).first()
-    if user is None or not verify_password(body.password, user.password_hash):
+    valid = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
+    if user is None or not valid:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "用户名或密码错误")
     if user.status != "active":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "账号已被停用，请联系管理员")

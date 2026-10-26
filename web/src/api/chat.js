@@ -23,6 +23,10 @@ export async function streamChat(body, handlers = {}) {
     return
   }
 
+  if (!resp.body || !resp.headers.get('content-type')?.includes('text/event-stream')) {
+    handlers.onError?.('回复格式异常，请稍后重试')
+    return
+  }
   const reader = resp.body.getReader()
   const decoder = new TextDecoder()
   let buf = ''
@@ -34,7 +38,10 @@ export async function streamChat(body, handlers = {}) {
       handlers.onError?.('连接中断')
       return
     }
-    if (r.done) break
+    if (r.done) {
+      handlers.onError?.('连接提前结束，回复可能不完整，请重试')
+      return
+    }
     buf += decoder.decode(r.value, { stream: true })
     let idx
     while ((idx = buf.indexOf('\n\n')) >= 0) {
@@ -57,8 +64,13 @@ export async function streamChat(body, handlers = {}) {
       else if (event === 'meta') handlers.onMeta?.(payload)
       else if (event === 'segment') handlers.onSegment?.(payload)
       else if (event === 'delta') handlers.onDelta?.(payload.content)
-      else if (event === 'done') handlers.onDone?.(payload)
-      else if (event === 'error') handlers.onError?.(payload.message)
+      else if (event === 'done' || event === 'error') {
+        // A terminal event ends the UI even when the upstream keeps its socket open.
+        reader.cancel().catch(() => {})
+        if (event === 'done') handlers.onDone?.(payload)
+        else handlers.onError?.(payload.message || '生成失败，请重试')
+        return
+      }
     }
   }
 }

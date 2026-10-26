@@ -1,4 +1,8 @@
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, Field
+
+from app.schemas.passwords import validate_new_password
 
 
 class LoginIn(BaseModel):
@@ -8,7 +12,7 @@ class LoginIn(BaseModel):
 
 class ChangePasswordIn(BaseModel):
     old_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=6, max_length=128)
+    new_password: Annotated[str, AfterValidator(validate_new_password)] = Field(min_length=6, max_length=128)
 
 
 class UserOut(BaseModel):
