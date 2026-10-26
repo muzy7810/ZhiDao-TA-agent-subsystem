@@ -13,6 +13,7 @@ from openpyxl import Workbook
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
+from app.config import settings
 from app.core.security import hash_password
 from app.database import get_db
 from app.models import OperationLog, Team, TeamMember, User
@@ -43,7 +44,9 @@ def download_template(user: User = Depends(require_roles("teacher"))):
     info["A2"] = "2. 每组必须恰好有一个成员的「是否组长」填「是」"
     info["A3"] = "3. 「是否组长」只接受：是 / 否（留空视为否）"
     info["A4"] = "4. 助教工号必须是系统中已存在的助教或教师账号"
-    info["A5"] = "5. 新学生账号初始密码为 Zd@+学号后6位，首次登录须修改"
+    info["A5"] = ("5. 生产环境请先由管理员创建学生账号，再导入分组；不自动创建可猜测密码的账号"
+                  if settings.APP_ENV == "production"
+                  else "5. 新学生账号初始密码为 Zd@+学号后6位，首次登录须修改")
     info["A6"] = "6. 组号已存在时将更新该组信息（成员名单以本次上传为准，技能标签保留）"
     buf = io.BytesIO()
     wb.save(buf)
@@ -123,6 +126,8 @@ def _apply_group(db: Session, g: dict, ta_map: dict, created_by: int) -> None:
     for m in g["members"]:
         u = db.query(User).filter(User.username == m["username"]).first()
         if u is None:
+            if settings.APP_ENV == "production":
+                raise GroupImportError(f"学号 {m['username']} 尚无账号，请先由管理员创建账号后再导入分组")
             u = User(
                 username=m["username"],
                 password_hash=hash_password(INITIAL_PASSWORD_PREFIX + m["username"][-6:]),
