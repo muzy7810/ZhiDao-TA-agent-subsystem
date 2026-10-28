@@ -1,4 +1,4 @@
-# 智导本地一键启动：后端 API(8000) + 前端(5173)，并打开浏览器
+﻿# 智导本地一键启动：后端 API(8000) + 前端(5173)，并打开浏览器
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $venvPy = Join-Path $root '.venv\Scripts\python.exe'

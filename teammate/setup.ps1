@@ -1,4 +1,4 @@
-# 智导队友本地环境一键配置（开发模式，SQLite，无需 Docker）
+﻿# 智导队友本地环境一键配置（开发模式，SQLite，无需 Docker）
 # 运行方式：双击 配置环境.cmd，或在仓库根执行 powershell -ExecutionPolicy Bypass -File teammate\setup.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
