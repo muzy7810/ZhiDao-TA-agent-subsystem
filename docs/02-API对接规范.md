@@ -186,7 +186,7 @@ POST /plan/generate新增mode=ai|auto|taskbook，默认ai保持旧契约；网�
 ## 2026-10-30 进度双轨契约增补
 
 - `POST /progress/{team_id}/repo` 恢复为真实绑定/解绑接口（PR #51）：仅接受白名单协议（https 或 file），空字符串解绑，克隆命令以 `--` 防止参数注入。上文2026-10-23集成段中“旧接口仅返回迁移提示”的描述已被本节替代。
-- `POST /progress/{team_id}/refresh` 新增可选 JSON 体 `{source: "git"|"zip"}`，缺省 `zip`；`source=git` 时浅克隆绑定仓库，生成 `metrics.source=git`、`algorithm_version=git-evidence-v1` 的同构结构证据与融合评估快照，`evidence.recent_commits` 留痕最近提交，`limitations` 声明未核验提交者身份。私有仓库暂不支持。
+- `POST /progress/{team_id}/refresh` 新增可选 JSON 体 `{source: "git"|"zip"}`，缺省 `zip`；`source=git` 时浅克隆绑定仓库，生成 `metrics.source=git`、`algorithm_version=git-evidence-v1` 的同构结构证据与融合评估快照，`evidence.recent_commits` 留痕最近提交，`limitations` 声明未核验提交者身份。私有仓库暂不支持。Git 轨的部署文件名与源码后缀按小写判断，与 ZIP 轨同构（2026-10-30 修复）。
 - `GET /progress/{team_id}` 回显 `repo_url`。
 - 模型状态与固定连通探测不在 `/progress` 下：实际接口为 `GET /admin/model`、`POST /admin/model/test`（仅管理员）；2026-10-23集成段中的 `/progress/{team_id}/model` 路径已不存在。
 - 进度评估模型输出兼容：`next_steps` 接受字符串数组或对象数组（对象按字段值拼接），超过6条截断；模型调用失败与返回内容校验失败分别返回不同 warning，均回退规则层并标记 `assessment_mode=rule_fallback`。
