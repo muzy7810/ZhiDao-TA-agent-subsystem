@@ -182,3 +182,11 @@ POST /plan/generate新增mode=ai|auto|taskbook，默认ai保持旧契约；网�
 - `POST /auth/change-password` 成功返回 `{ok:true, access_token, token_type:"bearer", must_change_password:false}`。客户端立即替换旧token；所有其他旧会话下次请求返回401。JWT必须包含sub/exp/iat/ver，非法身份、类型或版本返回401。
 - `POST /teams/import` 仍仅教师开放；上方历史表格中的teacher/ta/admin描述已被docs/17替代。xlsx最多2MB、1000行成员、32列，展开最多20MB/2000条目；拒绝公式及超长字段；表头可调序。超过原文件大小返回413，其他解析问题沿用原导入错误明细。
 - 进度刷新会验证留存ZIP哈希，丢失或损坏返回400并提示重新上传。派生特征升级不改旧快照。`source_files`保留非空可解码源码数量口径；服务端留存特征的`analyzable_source_files`控制参与结构计分的文件数；响应通过rule.checks和diagnostics解释排除的语法异常或占位声明。详见docs/19。
+
+## 2026-10-30 进度双轨契约增补
+
+- `POST /progress/{team_id}/repo` 恢复为真实绑定/解绑接口（PR #51）：仅接受白名单协议（https 或 file），空字符串解绑，克隆命令以 `--` 防止参数注入。上文2026-10-23集成段中“旧接口仅返回迁移提示”的描述已被本节替代。
+- `POST /progress/{team_id}/refresh` 新增可选 JSON 体 `{source: "git"|"zip"}`，缺省 `zip`；`source=git` 时浅克隆绑定仓库，生成 `metrics.source=git`、`algorithm_version=git-evidence-v1` 的同构结构证据与融合评估快照，`evidence.recent_commits` 留痕最近提交，`limitations` 声明未核验提交者身份。私有仓库暂不支持。
+- `GET /progress/{team_id}` 回显 `repo_url`。
+- 模型状态与固定连通探测不在 `/progress` 下：实际接口为 `GET /admin/model`、`POST /admin/model/test`（仅管理员）；2026-10-23集成段中的 `/progress/{team_id}/model` 路径已不存在。
+- 进度评估模型输出兼容：`next_steps` 接受字符串数组或对象数组（对象按字段值拼接），超过6条截断；模型调用失败与返回内容校验失败分别返回不同 warning，均回退规则层并标记 `assessment_mode=rule_fallback`。
