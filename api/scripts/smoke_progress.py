@@ -132,6 +132,19 @@ check("规则与模型50/50融合", second["progress_pct"] == 55)
 check("模型建议与来源", second["metrics"]["next_steps"][-1]["source"] == "模型")
 
 
+async def object_steps(messages, **kwargs):
+    return json.dumps({"stage": "开发", "progress": 65, "reason": "对象数组输出",
+                       "next_steps": [{"step": "补齐API测试", "acceptance": "记录通过与失败数"}]}), None
+
+
+progress_module.chat_once = object_steps
+third = client.post("/api/v1/progress/1/refresh", headers=h).json()
+check("对象数组next_steps不降级", third["metrics"]["assessment_mode"] == "llm" and third["progress_pct"] == 55)
+check("对象数组建议保留验收条件", third["metrics"]["next_steps"][-1]["source"] == "模型" and
+      "补齐API测试" in third["metrics"]["next_steps"][-1]["action"] and
+      "记录通过与失败数" in third["metrics"]["next_steps"][-1]["action"])
+
+
 async def bad(*args, **kwargs):
     return '{"stage":"部署","progress":NaN,"reason":"错误"}', None
 
@@ -143,7 +156,7 @@ progress_module.chat_once = original
 client.put("/api/v1/progress/1/schedule", headers=h, json={"start_date": "2026-10-01", "total_days": 60})
 history = client.get("/api/v1/progress/1", headers=h).json()
 check("工期修改不改历史", history["history"][-1]["metrics"]["schedule"]["total_days"] == 30 and history["schedule"]["total_days"] == 60)
-check("current历史契约", history["current"]["id"] == history["history"][0]["id"] and len(history["history"]) == 3)
+check("current历史契约", history["current"]["id"] == history["history"][0]["id"] and len(history["history"]) == 4)
 check("快照含trigger", history["current"]["trigger"] == "manual")
 
 # ---- Git 实时感知路径（file:// 本地仓库，无需网络）----
