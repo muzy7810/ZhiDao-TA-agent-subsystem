@@ -3,6 +3,7 @@ import asyncio
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -144,6 +145,39 @@ history = client.get("/api/v1/progress/1", headers=h).json()
 check("工期修改不改历史", history["history"][-1]["metrics"]["schedule"]["total_days"] == 30 and history["schedule"]["total_days"] == 60)
 check("current历史契约", history["current"]["id"] == history["history"][0]["id"] and len(history["history"]) == 3)
 check("快照含trigger", history["current"]["trigger"] == "manual")
+
+# ---- Git 实时感知路径（file:// 本地仓库，无需网络）----
+def git(*args):
+    subprocess.run(["git", *args], check=True, capture_output=True)
+
+demo_repo = scratch / "demo_repo"
+demo_repo.mkdir()
+(demo_repo / "api").mkdir()
+(demo_repo / "docs").mkdir()
+(demo_repo / "api" / "main.py").write_text("print('one')\nprint('two')\n", encoding="utf-8")
+(demo_repo / "docs" / "design.md").write_text("# 设计\n", encoding="utf-8")
+git("init", "-b", "main", str(demo_repo))
+git("-C", str(demo_repo), "config", "user.email", "t@example.com")
+git("-C", str(demo_repo), "config", "user.name", "tester")
+git("-C", str(demo_repo), "add", ".")
+git("-C", str(demo_repo), "commit", "-m", "feat: 初版API骨架")
+git("-C", str(demo_repo), "commit", "--allow-empty", "-m", "chore: 保持活跃")
+check("非法协议拒绝绑定", client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": "ext::ssh::evil"}).status_code == 400)
+check("绑定仓库", client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": demo_repo.as_uri()}).status_code == 200)
+check("进度页回显绑定", client.get("/api/v1/progress/1", headers=h).json()["repo_url"] == demo_repo.as_uri())
+git_resp = client.post("/api/v1/progress/1/refresh", headers=member, json={"source": "git"})
+check("组员Git刷新成功", git_resp.status_code == 200)
+git_snap = git_resp.json()
+check("commit指标真实", git_snap["metrics"]["commits_7d"] >= 1)
+check("Git快照来源标记", git_snap["metrics"]["source"] == "git" and git_snap["metrics"]["algorithm_version"] == "git-evidence-v1")
+check("Git快照结构证据", any("api/main.py" in c["paths"] for c in git_snap["metrics"]["rule"]["checks"]))
+check("Git证据留痕", git_snap["metrics"]["evidence"]["repo_url"] == demo_repo.as_uri() and git_snap["metrics"]["evidence"]["archive"] is None)
+check("未绑定Git刷新400", client.post("/api/v1/progress/2/refresh", headers=login("stu201"), json={"source": "git"}).status_code == 400)
+check("解绑", client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": ""}).status_code == 200)
+check("解绑后Git刷新400", client.post("/api/v1/progress/1/refresh", headers=h, json={"source": "git"}).status_code == 400)
+client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": demo_repo.as_uri()})
+check("ZIP路径不受影响", client.post("/api/v1/progress/1/refresh", headers=h).status_code == 200 and
+      client.get("/api/v1/progress/1", headers=h).json()["current"]["metrics"]["source"] == "zip")
 
 for day, expected, state in [(1, 10, "领先"), (5, 50, "基本同步"), (10, 100, "滞后"), (11, 100, "已逾期")]:
     outcome = schedule_status(date(2026, 1, 1), 10, datetime(2026, 1, day, tzinfo=timezone.utc), 50)

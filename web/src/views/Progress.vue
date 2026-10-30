@@ -52,7 +52,7 @@
               :loading="busy"
               @click="upload"
               >上传并分析</el-button
-            ><el-button :disabled="!data?.archive || busy" @click="refresh"
+            ><el-button :disabled="!data?.archive || busy" @click="refresh()"
               >重新评估已上传源码</el-button
             >
           </div>
@@ -63,6 +63,41 @@
               >{{ data.archive.source_files }} 个源码文件 ·
               {{ data.archive.total_source_lines.toLocaleString() }} 行</span
             >
+          </div>
+        </el-card>
+        <el-card class="source-upload" shadow="never"
+          ><template #header
+            ><div class="section-title">
+              <span>GitHub 实时进度感知</span
+              ><el-tag v-if="data?.repo_url" type="success" effect="plain"
+                >已绑定</el-tag
+              >
+            </div></template
+          >
+          <p class="intro">
+            绑定本组公开
+            Git
+            仓库后，一键拉取最近提交与代码结构生成进度快照，无需上传
+            ZIP。私有仓库暂不支持。
+          </p>
+          <div class="source-actions">
+            <el-input
+              v-model="repoUrl"
+              class="repo-input"
+              placeholder="https://github.com/组织/仓库"
+              clearable
+              :disabled="busy"
+            /><el-button :disabled="busy" @click="bind">保存绑定</el-button>
+            <el-button
+              v-if="data?.repo_url"
+              type="primary"
+              :loading="busy"
+              @click="refreshGit"
+              >从 GitHub 刷新进度</el-button
+            >
+          </div>
+          <div v-if="data?.repo_url" class="source-version">
+            <span>当前绑定：</span><strong>{{ data.repo_url }}</strong>
           </div>
         </el-card>
         <div v-if="current" class="snapshot-toolbar">
@@ -174,7 +209,12 @@ import SnapshotView from "../components/SnapshotView.vue";
 import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { api, detail } from "../api";
-import { getProgress, refreshProgress, uploadArchive } from "../api/progress";
+import {
+  bindRepo,
+  getProgress,
+  refreshProgress,
+  uploadArchive,
+} from "../api/progress";
 
 const error = ref(""),
   fileInput = ref(null);
@@ -183,14 +223,17 @@ const loading = ref(false),
   team = ref(null),
   data = ref(null),
   current = ref(null),
-  file = ref(null);
+  file = ref(null),
+  repoUrl = ref("");
 const m = computed(() => current.value?.metrics || {}),
   schedule = computed(() => m.value.schedule || {}),
   evidence = computed(() => m.value.evidence || {});
 const stale = computed(
   () =>
     current.value &&
-    (data.value?.archive?.id !== evidence.value.archive?.id ||
+    ((!evidence.value.archive && !evidence.value.repo_url) ||
+      (evidence.value.archive &&
+        data.value?.archive?.id !== evidence.value.archive.id) ||
       (data.value?.taskbookId ?? null) !==
         (evidence.value.taskbook?.id ?? null) ||
       (data.value?.plan?.version ?? null) !==
@@ -245,6 +288,7 @@ async function load() {
       taskbookId: books.data.items[0]?.id,
       plan: plan.data.current,
     };
+    repoUrl.value = p.data.repo_url || "";
     current.value = p.data.current;
     return true;
   } catch (e) {
@@ -254,16 +298,31 @@ async function load() {
     loading.value = false;
   }
 }
-async function refresh() {
+async function refresh(source = "zip") {
   if (busy.value) return;
   busy.value = true;
   error.value = "";
   try {
-    await refreshProgress(team.value.id);
+    await refreshProgress(team.value.id, source);
     if (await load()) ElMessage.success("评估完成，证据已保存到快照");
     else error.value = "评估已保存，读取快照失败，请刷新页面重试";
   } catch (e) {
     error.value = detail(e, "评估失败，可保留源码重试");
+  } finally {
+    busy.value = false;
+  }
+}
+const refreshGit = () => refresh("git");
+async function bind() {
+  if (busy.value) return;
+  const url = repoUrl.value.trim();
+  busy.value = true;
+  error.value = "";
+  try {
+    const { data: result } = await bindRepo(team.value.id, url);
+    if (await load()) ElMessage.success(result.message || "已保存");
+  } catch (e) {
+    error.value = detail(e, "绑定失败，请检查仓库地址");
   } finally {
     busy.value = false;
   }
@@ -322,6 +381,9 @@ onMounted(load);
 }
 .source-actions {
   margin: 20px 0;
+}
+.repo-input {
+  max-width: 420px;
 }
 .source-version {
   border-top: 1px solid var(--ui-border);
