@@ -50,6 +50,9 @@ async def stream_chat(
         "temperature": settings.LLM_TEMPERATURE if temperature is None else temperature,
         "max_tokens": settings.LLM_MAX_TOKENS if max_tokens is None else max_tokens,
     }
+    if settings.LLM_LOCAL:
+        # Qwen3 等思考模型经 vLLM 部署时默认输出 <think> 段；本地模式显式关闭
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     try:
         async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL) as client:
             async with client.stream(
@@ -90,6 +93,8 @@ async def chat_once(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if settings.LLM_LOCAL:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
     try:
         async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL) as client:
             resp = await client.post(
