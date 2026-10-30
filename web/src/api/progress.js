@@ -4,7 +4,8 @@ import { http } from './index'
 export const bindRepo = (teamId, repoUrl) =>
   http.post(`/progress/${teamId}/repo`, { repo_url: repoUrl })
 
-export const refreshProgress = (teamId) => http.post(`/progress/${teamId}/refresh`, null, {timeout: 310000})
+export const refreshProgress = (teamId, source = 'zip') =>
+  http.post(`/progress/${teamId}/refresh`, { source }, {timeout: 310000})
 
 export const uploadArchive = (teamId, form) => http.post(`/progress/${teamId}/archives`, form, {timeout: 120000})
 

@@ -1,34 +1,23 @@
-"""Git 仓库特征提取（近 7 天窗口）与规则层进度。
+"""Git 仓库特征提取：近 7 天 commit 活跃度 + 与 ZIP 同构的静态结构证据。
 
-只依赖本地 git 可执行文件（GitPython）；分析在临时 clone 中完成，用完即删。
-私有仓库 token 属后续迭代，当前仅支持公开仓库与本地路径。
+仅依赖本地 git 可执行文件（subprocess）；分析在临时浅克隆中完成，用完即删。
+当前仅支持公开仓库（https）；ZHIDAO_GIT_PROXY 环境变量可为克隆配置 HTTP 代理。
 """
 import os
-import re
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path, PurePosixPath
 
-# GitPython 在 import 时即校验 git 可执行文件，需先探测 PATH 与常见安装位置
-_GIT_CANDIDATES = [
-    shutil.which("git"),
-    r"C:\Program Files\Git\cmd\git.exe",
-    r"C:\Program Files\Git\bin\git.exe",
-    os.path.expanduser(r"~\PortableGit\cmd\git.exe"),
-    os.path.expanduser(r"~\PortableGit\bin\git.exe"),
-    "/usr/bin/git",
-]
-if not shutil.which("git"):
-    for _c in _GIT_CANDIDATES:
-        if _c and os.path.isfile(_c):
-            os.environ.setdefault("GIT_PYTHON_GIT_EXECUTABLE", _c)
-            break
-os.environ.setdefault("GIT_PYTHON_REFRESH", "quiet")
+from app.services.progress.source import EXCLUDED, SOURCE_SUFFIXES, is_test_path
 
-from git import Repo  # noqa: E402
-
-STAGE_OPTIONS = ["规划", "设计", "开发", "联调", "部署"]
-SIGNIFICANT_FILES = ["docker-compose.yml", "Dockerfile", "requirements.txt", "package.json", "README.md"]
+GIT_FEATURE_VERSION = "git-static-v1"
+API_PARTS = {"api", "apis", "routes", "controllers"}
+MODEL_PARTS = {"model", "models", "algorithm", "algorithms"}
+DESIGN_PARTS = {"docs", "design"}
+DEPLOY_NAMES = {"dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
+MAX_SCAN_FILES = 5000
+MAX_TREE = 400
 
 _ALLOWED_SCHEMES = ("https://", "http://", "file://")
 
@@ -36,8 +25,8 @@ _ALLOWED_SCHEMES = ("https://", "http://", "file://")
 def validate_repo_url(url: str) -> str:
     """仓库地址白名单：仅允许 https/http/file 协议。
 
-    GitPython 会把 URL 透传给 git，ext::ssh:: 等协议可携带任意命令，必须在绑定与
-    分析前拦截。本地测试场景使用 file:// （Path.as_uri() 生成）。
+    Git 会把 URL 透传给远端，ext::ssh:: 等协议可携带任意命令，必须在绑定与
+    分析前拦截；克隆命令额外使用 "--" 分隔防选项注入。本地测试用 file://。
     """
     u = (url or "").strip()
     if not u.lower().startswith(_ALLOWED_SCHEMES):
@@ -47,64 +36,58 @@ def validate_repo_url(url: str) -> str:
     return u
 
 
-def _git_exe() -> str:
-    return os.environ.get("GIT_PYTHON_GIT_EXECUTABLE") or "git"
-
-
 def ensure_git_executable() -> None:
     """供冒烟/启动自检：确认 git 可用，否则抛 RuntimeError。"""
     try:
         subprocess.run([_git_exe(), "--version"], capture_output=True, check=True)
     except Exception as e:
-        raise RuntimeError("未找到 git 可执行文件，无法进行代码感知分析") from e
+        raise RuntimeError("未找到 git 可执行文件，无法进行 Git 代码感知分析") from e
 
 
-def _run_git(repo_path: str, *args: str) -> str:
+def _git_exe() -> str:
+    return shutil.which("git") or "git"
+
+
+def _git_env() -> dict:
+    env = os.environ.copy()
+    proxy = os.getenv("ZHIDAO_GIT_PROXY", "").strip()
+    if proxy:
+        # git >= 2.31 支持环境变量注入配置，避免改动用户全局 git config
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.proxy"
+        env["GIT_CONFIG_VALUE_0"] = proxy
+    return env
+
+
+def _run_git(repo_path: str, *args: str, timeout: int = 120) -> str:
     out = subprocess.run(
         [_git_exe(), "-C", repo_path, *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="ignore",
+        capture_output=True, text=True, encoding="utf-8", errors="ignore", env=_git_env(), timeout=timeout,
     )
     if out.returncode != 0:
         raise RuntimeError(f"git {' '.join(args[:2])} 失败: {out.stderr.strip()[:200]}")
     return out.stdout
 
 
-def extract_features(repo_url: str) -> dict:
-    """clone 仓库并提取近 7 天特征。失败抛 RuntimeError；URL 非法抛 ValueError。"""
-    repo_url = validate_repo_url(repo_url)
-    ensure_git_executable()
-    workdir = tempfile.mkdtemp(prefix="zd_repo_")
-    repo_path = os.path.join(workdir, "repo")
-    try:
-        Repo.clone_from(repo_url, repo_path, depth=200)
-        commits_7d, log_lines = _commit_stats(repo_path)
-        loc_add, loc_del = _numstat(repo_path)
-        markers = _significant_files(repo_path)
-        tree_summary = _tree_summary(repo_path)
-        return {
-            "commits_7d": commits_7d,
-            "loc_add": loc_add,
-            "loc_del": loc_del,
-            "log_lines": log_lines,
-            "markers": markers,
-            "tree_summary": tree_summary,
-        }
-    finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+def _clone(repo_url: str, repo_path: str) -> None:
+    out = subprocess.run(
+        [_git_exe(), "clone", "--depth", "200", "--single-branch", "--", repo_url, repo_path],
+        capture_output=True, text=True, encoding="utf-8", errors="ignore", env=_git_env(), timeout=300,
+    )
+    if out.returncode != 0:
+        detail = out.stderr.strip().splitlines()[-1][:160] if out.stderr.strip() else "请确认地址为公开仓库"
+        raise RuntimeError(f"仓库克隆失败：{detail}")
 
 
 def _commit_stats(repo_path: str) -> tuple[int, list[str]]:
-    out = _run_git(repo_path, "log", "--since=7.days", "--pretty=format:%s", "--all")
+    out = _run_git(repo_path, "log", "--since=7.days", "--pretty=format:%s")
     subjects = [s for s in out.splitlines() if s.strip()]
-    oneline = _run_git(repo_path, "log", "--pretty=format:%s (%ad)", "--date=short", "-10", "--all")
+    oneline = _run_git(repo_path, "log", "--pretty=format:%s (%ad)", "--date=short", "-10")
     return len(subjects), oneline.splitlines()
 
 
 def _numstat(repo_path: str) -> tuple[int, int]:
-    out = _run_git(repo_path, "log", "--since=7.days", "--numstat", "--pretty=format:", "--all")
+    out = _run_git(repo_path, "log", "--since=7.days", "--numstat", "--pretty=format:")
     add = dele = 0
     for line in out.splitlines():
         parts = line.split("\t")
@@ -114,91 +97,106 @@ def _numstat(repo_path: str) -> tuple[int, int]:
     return add, dele
 
 
-def _significant_files(repo_path: str) -> list[str]:
-    found = []
+def _structure(repo_path: str) -> dict:
+    """目录静态扫描：与 analyze_zip 相同的标记谓词与"有效源码"口径。"""
+    from app.services.progress.code_signals import inspect_code
+
+    file_count = 0
+    stats = {"source_files": 0, "analyzable": 0, "total_lines": 0}
+    eligible: set[str] = set()
+    model_paths: list[str] = []
+    nonempty_deploy: list[str] = []
+    tree: list[str] = []
+    truncated = False
     for root, dirs, files in os.walk(repo_path):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        rel = os.path.relpath(root, repo_path)
-        for f in files:
-            relpath = os.path.normpath(os.path.join(rel, f)).replace("\\", "/")
-            if relpath in SIGNIFICANT_FILES or relpath.startswith("test"):
-                found.append(relpath)
-        if len(found) > 20:
+        dirs[:] = [d for d in dirs if d != ".git" and d.lower() not in EXCLUDED]
+        for name in files:
+            abs_path = os.path.join(root, name)
+            rel = os.path.relpath(abs_path, repo_path).replace("\\", "/")
+            file_count += 1
+            if file_count > MAX_SCAN_FILES:
+                truncated = True
+                break
+            if len(tree) < MAX_TREE:
+                tree.append(rel)
+            lower = PurePosixPath(rel)
+            deploy = lower.name in DEPLOY_NAMES
+            suffix = lower.suffix
+            if suffix not in SOURCE_SUFFIXES and not deploy:
+                continue
+            try:
+                content = Path(abs_path).read_text(encoding="utf-8-sig")
+                if "\x00" in content:
+                    raise UnicodeError
+            except (UnicodeError, OSError):
+                continue
+            if deploy:
+                if any(line.strip() and not line.lstrip().startswith("#") for line in content.splitlines()):
+                    nonempty_deploy.append(rel)
+                continue
+            if not content.strip():
+                continue
+            stats["source_files"] += 1
+            stats["total_lines"] += len(content.splitlines())
+            signal = inspect_code(rel, content)
+            if signal["has_implementation"] and signal["syntax_status"] not in {"parse_error", "incomplete"}:
+                stats["analyzable"] += 1
+                eligible.add(rel)
+                if signal["ml_structure"]:
+                    model_paths.append(rel)
+        if truncated:
             break
-    return found[:20]
-
-
-def _tree_summary(repo_path: str, max_entries: int = 40) -> str:
-    entries = []
-    for root, dirs, files in os.walk(repo_path):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        rel = os.path.relpath(root, repo_path)
-        depth = 0 if rel == "." else rel.count(os.sep) + 1
-        if depth > 2:
-            dirs[:] = []
-            continue
-        indent = "  " * depth
-        for d in dirs[:10]:
-            entries.append(f"{indent}{d}/")
-        for f in files[:10]:
-            entries.append(f"{indent}{f}")
-        if len(entries) > max_entries:
-            break
-    return "\n".join(entries[:max_entries])
-
-
-def rule_stage_progress(features: dict, task_progress: float | None) -> tuple[str, float]:
-    """规则层：commit 活跃度（+任务完成率，若有）映射为阶段与进度。
-
-    返回 (stage, progress_pct 0-100)。task_progress 为 plan_task 完成率（0-1），无规划时 None。
-    """
-    commits = features["commits_7d"]
-    if commits == 0:
-        activity = 10.0
-        stage = "规划"
-    elif commits <= 2:
-        activity = 25.0
-        stage = "规划"
-    elif commits <= 6:
-        activity = 45.0
-        stage = "设计"
-    elif commits <= 15:
-        activity = 65.0
-        stage = "开发"
-    else:
-        activity = 80.0
-        stage = "开发"
-    if any(m.startswith(("Dockerfile", "docker-compose", "deploy")) for m in features["markers"]):
-        stage = "部署" if activity >= 65 else stage
-
-    if task_progress is not None:
-        rule = 0.5 * (task_progress * 100) + 0.5 * activity
-    else:
-        rule = activity
-    return stage, round(min(95.0, rule), 1)
-
-
-def parse_llm_judgement(text: str) -> dict | None:
-    """解析 LLM 判定输出 JSON：{stage, progress, reason}。失败返回 None。"""
-    import json
-
-    t = text.strip()
-    m = re.search(r"```(?:json)?\s*(.*?)```", t, re.S)
-    if m:
-        t = m.group(1).strip()
-    start, end = t.find("{"), t.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        data = json.loads(t[start : end + 1])
-    except json.JSONDecodeError:
-        return None
-    stage = str(data.get("stage") or "").strip()
-    progress = data.get("progress")
-    if stage not in STAGE_OPTIONS or not isinstance(progress, (int, float)):
-        return None
-    return {
-        "stage": stage,
-        "progress": max(0.0, min(100.0, float(progress))),
-        "reason": str(data.get("reason") or "")[:500],
+    lower_tree = [p.lower() for p in tree]
+    predicates = {
+        "api": lambda p: bool(set(PurePosixPath(p).parts) & API_PARTS),
+        "model": lambda p: bool(set(PurePosixPath(p).parts) & MODEL_PARTS),
+        "test": is_test_path,
+        "deploy": lambda p: PurePosixPath(p).name in DEPLOY_NAMES,
+        "design": lambda p: bool(set(PurePosixPath(p).parts) & DESIGN_PARTS),
     }
+    markers = {"api": False, "model": False, "test": False, "deploy": bool(nonempty_deploy), "design": False}
+    marker_paths = {key: sorted(p for p in tree if predicates[key](p.lower()))[:20] for key, predicate in predicates.items()}
+    marker_paths["deploy"] = sorted(set(nonempty_deploy))[:20]
+    for key in ("api", "model", "test"):
+        marker_paths[key] = sorted(p for p in eligible if predicates[key](p.lower()))[:20]
+        markers[key] = bool(marker_paths[key])
+    markers["design"] = any(predicates["design"](p) for p in lower_tree)
+    if model_paths:
+        markers["model"] = True
+        marker_paths["model"] = sorted(set(marker_paths["model"] + model_paths))[:20]
+    marker_paths["source"] = sorted(eligible)[:20]
+    return {"file_count": file_count, "tree": sorted(tree)[:MAX_TREE], "tree_truncated": truncated,
+            "markers": markers, "marker_paths": marker_paths, **stats}
+
+
+def collect_repo_features(repo_url: str) -> dict:
+    """克隆公开仓库，返回与 analyze_zip 同构的特征字典 + commit 活跃度。
+
+    失败抛 RuntimeError（克隆/git 命令失败）或 ValueError（URL 非法）。
+    """
+    repo_url = validate_repo_url(repo_url)
+    ensure_git_executable()
+    workdir = tempfile.mkdtemp(prefix="zd_repo_")
+    repo_path = os.path.join(workdir, "repo")
+    try:
+        _clone(repo_url, repo_path)
+        commits_7d, recent_commits = _commit_stats(repo_path)
+        loc_add, loc_del = _numstat(repo_path)
+        structure = _structure(repo_path)
+        return {
+            "feature_version": GIT_FEATURE_VERSION,
+            "file_count": structure["file_count"],
+            "source_files": structure["source_files"],
+            "analyzable_source_files": structure["analyzable"],
+            "total_source_lines": structure["total_lines"],
+            "markers": structure["markers"],
+            "marker_paths": structure["marker_paths"],
+            "tree": structure["tree"],
+            "tree_truncated": structure["tree_truncated"],
+            "commits_7d": commits_7d,
+            "loc_add": loc_add,
+            "loc_del": loc_del,
+            "recent_commits": recent_commits,
+        }
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)

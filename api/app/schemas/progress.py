@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, Field, StrictInt, model_validator
 
@@ -12,3 +13,11 @@ class ScheduleIn(BaseModel):
         if not 2000 <= self.start_date.year <= 2090:
             raise ValueError("开始日期应在2000至2090年之间")
         return self
+
+
+class RepoIn(BaseModel):
+    repo_url: str = Field(default="", max_length=500)
+
+
+class RefreshIn(BaseModel):
+    source: Literal["zip", "git"] = "zip"

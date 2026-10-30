@@ -21,8 +21,9 @@ from app.models import (
     TeamMember,
     User,
 )
-from app.schemas.progress import ScheduleIn
+from app.schemas.progress import RefreshIn, RepoIn, ScheduleIn
 from app.services.llm_gateway import chat_once
+from app.services.progress.analyzer import validate_repo_url
 from app.services.progress.evaluation import schedule_status
 from app.services.progress.job import analyze_and_snapshot, archive_out
 from app.services.progress.source import MAX_UPLOAD, analyze_zip
@@ -60,10 +61,23 @@ def _snapshot_out(s):
 
 
 
-@progress_router.post("/{team_id}/repo", deprecated=True)
-def retired_repo(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _member_team(db, user, team_id)
-    raise HTTPException(400, "已改为上传本地源码ZIP，请使用 /archives 接口")
+@progress_router.post("/{team_id}/repo")
+def bind_repo(team_id: int, body: RepoIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """绑定/解绑本组共享的公开 Git 仓库；绑定后组内刷新可直接拉取 commit 历史。"""
+    team = _member_team(db, user, team_id)
+    url = (body.repo_url or "").strip()
+    if url:
+        try:
+            url = validate_repo_url(url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        team.repo_url = url
+        message = "仓库已绑定，全组生效；可在下方一键刷新 GitHub 进度"
+    else:
+        team.repo_url = None
+        message = "已解除仓库绑定"
+    db.commit()
+    return {"repo_url": team.repo_url, "message": message}
 
 
 @progress_router.put("/{team_id}/schedule")
@@ -131,10 +145,12 @@ def upload_archive(team_id: int, file: UploadFile = File(...), user: User = Depe
 
 
 @progress_router.post("/{team_id}/refresh")
-async def refresh_progress(team_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def refresh_progress(team_id: int, body: RefreshIn | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
+    source = body.source if body else "zip"
     try:
-        snapshot = await anyio.to_thread.run_sync(lambda: asyncio.run(analyze_and_snapshot(db, team, chat=chat_once)))
+        snapshot = await anyio.to_thread.run_sync(
+            lambda: asyncio.run(analyze_and_snapshot(db, team, source=source, chat=chat_once)))
         return _snapshot_out(snapshot)
     except ValueError as exc:
         db.rollback()
@@ -152,5 +168,6 @@ def get_progress(team_id: int, limit: int = 30, user: User = Depends(get_current
     member = db.query(TeamMember).filter(TeamMember.team_id == team.id, TeamMember.student_id == user.id).first()
     return {"current": _snapshot_out(history[0]) if history else None,
             "history": [_snapshot_out(s) for s in history], "archive": archive_out(archive) if archive else None,
+            "repo_url": team.repo_url,
             "schedule": schedule_status(team.project_start_date, team.project_total_days, datetime.now(timezone.utc)),
             "is_leader": bool(member and member.is_leader)}
