@@ -119,7 +119,8 @@ def _structure(repo_path: str) -> dict:
                 break
             if len(tree) < MAX_TREE:
                 tree.append(rel)
-            lower = PurePosixPath(rel)
+            # 与ZIP轨一致：部署文件名和源码后缀按小写判断，"Dockerfile"等不能漏检。
+            lower = PurePosixPath(rel.lower())
             deploy = lower.name in DEPLOY_NAMES
             suffix = lower.suffix
             if suffix not in SOURCE_SUFFIXES and not deploy:
