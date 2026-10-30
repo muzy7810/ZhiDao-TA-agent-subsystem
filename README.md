@@ -45,7 +45,7 @@
   - Git轨（恢复）：`POST /progress/{id}/repo` 绑定**公开**仓库（https/file 白名单校验，`ext::`等协议拒绝；克隆命令带`--`防注入）→ `POST /progress/{id}/refresh {"source":"git"}` 浅克隆（深度200）→ 近7天commit数/代码净增量(numstat) + 与ZIP同构的结构证据（同一套marker谓词与inspect_code口径）→ 同一LangGraph融合评估。快照`metrics.source`标记"git"/"zip"，`algorithm_version=git-evidence-v1`，evidence留痕repo_url与最近提交，limitations声明"未核验提交者身份"。私有仓库暂不支持；`ZHIDAO_GIT_PROXY`环境变量可为克隆配置HTTP代理（经GIT_CONFIG_*注入，不碰用户全局git config）。
   - 前端"本组进度"页有"GitHub 实时进度感知"卡片（绑定输入+一键刷新）。
 - **LLM网关**：`LLM_LOCAL=true` 时请求附 `chat_template_kwargs:{enable_thinking:false}`（Qwen3思考模型经vLLM必需，否则`<think>`段污染流式回答与路由）；DeepSeek云端路径不受影响。
-- **进度验收**：smoke_progress.py 现61项（含12项Git用例与2项模型输出解析回归，file://本地仓库，CI无外网依赖）。
+- **进度验收**：smoke_progress.py 现62项（含13项Git用例与2项模型输出解析回归，file://本地仓库，CI无外网依赖）。
 
 技术：Vue3、Element Plus、Vite；FastAPI、SQLAlchemy、Alembic；PostgreSQL16生产，SQLite开发；模型后端=DeepSeek兼容API或vLLM OpenAI兼容；APScheduler；迁移唯一head为0009。CI为Python3.11、Node22。
 
@@ -137,7 +137,7 @@ git diff --check
 # web: npm ci && npm test && npm run build （需node22在PATH）
 ```
 
-当前证据：smoke_progress 61/61（2026-10-30本地实跑，含Git双轨与对象数组解析回归）；PR #49/#50/#51 CI全绿。历史547项等记录见git历史版交接与docs/18-21，不冒充今日重跑。本机跑smoke需git在PATH（启动器同款注入）。
+当前证据：smoke_progress 62/62（2026-10-30本地实跑，含Git双轨、Git部署标记与对象数组解析回归）；PR #49/#50/#51/#53 CI全绿。历史547项等记录见git历史版交接与docs/18-21，不冒充今日重跑。本机跑smoke需git在PATH（启动器同款注入）。
 
 ## 8. 接下来做什么
 
