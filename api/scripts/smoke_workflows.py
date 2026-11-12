@@ -379,7 +379,11 @@ check(
 )
 
 
+model_calls = []
+
+
 async def answer(messages, usage_box=None):
+    model_calls.append(messages)
     if usage_box is not None:
         usage_box.update(prompt_tokens=10, completion_tokens=5)
     yield "可执行的建议"
@@ -391,21 +395,16 @@ events = [
     (part.splitlines()[0][7:], json.loads(part.split("data: ", 1)[1]))
     for part in r.text.strip().split("\n\n")
 ]
-segments = [data for kind, data in events if kind == "segment"]
-check(
-    "auto chat invokes multiple roles and summary", len(segments) >= 3 and segments[-1]["summary"]
-)
-sid = next(data["session_id"] for kind, data in events if kind == "meta")
+check("cross-domain default answers once; no unrequested consultation",
+      len(model_calls) == 1 and not any(kind == "segment" for kind, _ in events))
+sid = next(data["session_id"] for kind, data in events if kind == "done")
 history = get(f"/sessions/{sid}/messages").json()
-check(
-    "auto multi history preserves all segments",
-    len(history) == len(segments) + 1 and history[-1]["agent_role"] == "dispatcher",
-)
+check("default chat stores one question and one answer", len(history) == 2)
 with patch("app.services.agent_runtime.stream_chat", answer):
     r = post("/agent/chat", {"message": "数据库事务隔离"})
 check(
     "auto single route labelled accurately",
-    '"source": "auto"' in r.text and "event: done" in r.text,
+    '"source": "l1"' in r.text and "event: done" in r.text,
 )
 check(
     "manual mismatch keeps explicit choice",

@@ -30,7 +30,7 @@
               v-for="s in data.history"
               :key="s.id"
               :value="s.id"
-              :label="`${time(s.snapshot_at)} · ${s.progress_pct}% · ${s.stage}`"
+              :label="`${time(s.snapshot_at)} · ${s.progress_pct == null ? &quot;待核对&quot; : s.progress_pct + &quot;%&quot;} · ${s.stage}`"
           /></el-select>
           <SnapshotView :snapshot="snapshot" />
         </template>

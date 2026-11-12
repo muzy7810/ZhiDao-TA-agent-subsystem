@@ -13,3 +13,7 @@ api/dev_data/
 
 # 生产环境密钥（复制 .env.prod.example 填写，勿提交）
 .env.prod
+
+# Browser test output (may contain fixture sessions)
+web/test-results/
+web/playwright-report/

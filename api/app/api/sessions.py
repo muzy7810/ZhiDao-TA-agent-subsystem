@@ -104,7 +104,10 @@ def get_messages(
             id=m.id,
             sender=m.sender,
             agent_role=m.agent_role,
-            role_name=role_names.get(m.agent_role) if m.agent_role else None,
+            role_name=("智导" if m.route_source == "clarify" else
+                       f"{role_names.get('dispatcher', '调度者')} · 汇总"
+                       if m.agent_role == "dispatcher" and m.route_source == "consult" else
+                       role_names.get(m.agent_role) if m.agent_role else None),
             route_source=m.route_source,
             content=m.content,
             created_at=m.created_at.isoformat(),

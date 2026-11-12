@@ -11,6 +11,8 @@ def _load_env_file() -> None:
     容器部署由 docker compose 的 env_file 注入；此处理服务本地开发，
     免去每次手动 set 环境变量。
     """
+    if os.getenv("APP_ENV") == "test":
+        return
     env_path = Path(__file__).resolve().parent.parent / ".env"
     if not env_path.exists():
         return

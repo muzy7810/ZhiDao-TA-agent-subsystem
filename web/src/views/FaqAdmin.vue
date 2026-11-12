@@ -6,6 +6,7 @@
     />
     <el-tabs v-model="tab">
       <el-tab-pane label="候选审核队列" name="candidates">
+        <p>仅显示所带组的候选。发布后所有用户可见；发布前请改成通用问法并移除个人或组内信息。</p>
         <el-table :data="candidates" v-loading="loading" size="small">
           <el-table-column
             prop="question"

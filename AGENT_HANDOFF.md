@@ -1,202 +1,127 @@
 # 智导 Agent 交接指南
 
-交接日期：2026-10-30（北京时间）。本文件是无历史会话接手入口，与仓库根 README.md 保持同步。
+最近更新：2026-11-12（北京时间）。这是智导项目唯一的日常交接文件。
 
-## 0. 新智能体开工提示词（复制即用，不依赖历史上下文）
+## 0. 每轮怎么接手
 
-> 接手智导项目：私有仓库 https://github.com/muzy7810/ZhiDao-TA-agent-subsystem（main 以远端最新为准；最后功能基线为 `10779a4`，其后均为纯文档提交）。完整阅读 AGENT_HANDOFF.md 后，按第1节“可复制任务”开工：先同步最新 main、核对工作区未提交改动与三个服务（后端 8000 / 前端 5173 / Qwen 隧道 9002）健康；本机默认用原生本地演示（AI 走学院服务器 Qwen3-8B），G02 已备真实演示数据（见第10节与 docs/22）；保留原开发数据、密码、归档与服务器免密配置，测试使用隔离库；发现实际缺陷走分支→PR→CI→squash 合并；没有明确新功能任务时先报告核验结果并承接用户下一项需求，不自行重写系统或采购服务。
+> 接手智导项目。以私有仓库 muzy7810/ZhiDao-TA-agent-subsystem 的远端 main 为准。先检查本机未提交改动，获取最新 main，完整阅读根目录 AGENT_HANDOFF.md；日常交接只读这一份，不依赖聊天历史、记忆、README 副本或旧交接包。按本轮目标检查相关源码、数据或服务。每轮结束前更新 AGENT_HANDOFF.md，写下实际变更、验证、未验证项和下一步；没有改代码也要更新。保护已有数据和账号，按分支、PR、CI、squash 流程交付。
 
-## 1. 先读这一页
+- 远端 main 是基准；先检查 `git status --short --branch`、当前分支及已有修改，再 `git fetch origin main`。干净且只落后时用 `git merge --ff-only origin/main`；有未提交改动或分叉时保留现状，从 `origin/main` 另建分支或工作树，不重置、不覆盖。另有进行中分支时先核对交接末尾及对应 PR。
+- 本文件应独立说清当前状态、功能与权限、操作路径、约束和下一步。只有任务确实涉及实现细节、原始验收或历史证据，才打开相应源码/专项文档；专项文档和旧本机副本不再是开工必读。
+- 每轮结束前更新相关正文和末尾「最近一轮」，至少记录日期、基线/分支、做了什么、验证范围、未验证项和下一步；有 PR 时记录链接或编号，合并后核对远端。长期有效信息留在对应章节，过期运行状态改为有日期的历史证据，不堆聊天流水账。仅有交接变化时用纯文档差异，勿夹带无关修改。
+- 用户最新明确指令优先。没有新增功能需求时，接手、核验、更新交接即可；不擅自改业务、买服务、联系同学、重跑数据导入或恢复运行环境。正常做已授权的工作，缺真实前置条件再说明。
+- 密钥、密码、私钥、认证头、生产连接串、带访问权限的 URL、真实任务书/学生源码包、原始模型输出、数据库和归档不入库、不外发。交接只记安全的位置、读取方式和必要摘要。
 
-- **GitHub私有仓库**：https://github.com/muzy7810/ZhiDao-TA-agent-subsystem
-- **当前基线**：main 以远端最新为准；**最后功能基线 `10779a4`（PR #54）**，其后为交接/演示数据文档提交（PR #55 起）。接手时先同步最新 main，不要回退覆盖后续工作。
-- **基线CI**：PR #53、#54（代码）及 #55（文档）的前后端检查、main push 检查均成功（2026-10-30）。
-- **项目状态**：四端核心功能、全页面 Ant 风格、上线前审查已完成；**本机原生本地演示可用**（AI 走学院服务器 Qwen3-8B，零 API 成本）；**G02 已补充真实演示数据**（任务书 V1/V2 + 公开仓库源码 + ZIP/Git 双轨进度 + 风险，见第10节）；Docker 临时公网演示状态见 5.3；尚无付费云服务器或全天候正式托管。
-- **用户最新部署选择**：只有腾讯云域名 zaneclipse.com，明确“暂不付费”。不自行购买云服务器、订阅通道或启用付费试用。
-- **2026-10-28/30 新增交付**（均已合并、CI 绿）：
-  - PR #49：`teammate/` 队友本地试用包（一键 setup/start 脚本+指南）；
-  - PR #50：LLM 网关本地模式关闭 Qwen3 思考段（`enable_thinking:false`）；
-  - PR #51：恢复 Git 仓库实时进度感知，ZIP 与 GitHub 双轨（详见第3节）；
-  - PR #52：交接指南更新至 2026-10-30（Qwen 切换、双轨、本地演示与踩坑）；
-  - PR #53：修复进度融合评估 `next_steps` 对象数组兼容（Qwen3-8B 下此前 100% 降级规则层）；
-  - PR #54：修复 Git 轨部署文件/源码后缀大小写判断，与 ZIP 轨对齐；
-  - PR #55：交接指南演示数据版（新增 docs/22、docs/demo-data/ 与新智能体开工提示词）；
-  - 另：G02 真实演示数据（任务书 V1/V2、公开仓库源码、ZIP/Git 快照、风险）已写入本机 dev.db，材料见 `docs/22-演示数据与G02接管说明.md` 与 `docs/demo-data/`。
+## 1. 仓库、基线和当前状态
 
-旧文档中“85%”“161项冒烟”等描述已过时。当前以本文件、docs/16/18–22 及实际代码为准。不要用测试数量换算完成百分比。
-
-### 给接手Agent的可复制任务
-
-> 接手智导项目。先完整阅读 AGENT_HANDOFF.md，核对 GitHub main、工作区未提交改动和当前服务状态。本机默认用原生本地演示（双击 outputs/临时演示/启动本地演示.cmd 或按第5节手动拉起），AI 经 SSH 隧道走学院服务器 Qwen3-8B。演示需公网入口时才考虑 Docker 临时演示（先按 5.3 核验引擎状态）。保留原开发数据、演示卷、服务器免密配置和用户密码，测试使用隔离库。发现实际缺陷再修复，经分支、PR、CI 和 squash 合并交付。没有明确新功能任务时，先报告核验结果并承接用户下一项需求，不自行重写系统或采购服务。
-
-## 2. GitHub与协作规则
-
-本机已有完整 checkout（路径见第6节），git 可执行文件在捆绑运行时目录（见第6节表）。推送 GitHub 需带代理与 TLS 后端参数（见第6节“网络与推送”）。不把账户 Token 放进 clone URL 或日志；先看 status 再同步，不能重置或覆盖用户未提交内容。
-
-工作流程：读取 docs/01 → 从最新 main 建 feature/*、fix/* 或 docs/* 分支 → 修改和必要测试 → push 并创建 PR → 全部 CI 通过 → squash 合并 → 核对远端 main。不直推 main、不 force-push。迁移只新增，不重写已发布历史。
-
-重要提交（新增）：
-
-| PR | 内容 |
+| 项目 | 接手时已核对的情况 |
 |---|---|
-| [#49](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/49) | teammate/ 队友本地一键试用包（含 UTF-8 BOM 修复） |
-| [#50](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/50) | 本地模式关闭 Qwen3 思考段，适配 vLLM |
-| [#51](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/51) | Git 仓库实时进度感知恢复，ZIP/GitHub 双轨 |
-| [#52](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/52) | 交接指南更新至 2026-10-30（Qwen/双轨/演示/踩坑） |
-| [#53](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/53) | 修复进度融合对象数组 `next_steps` 导致规则层降级 |
-| [#54](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/54) | 修复 Git 轨部署文件/源码后缀大小写，与 ZIP 轨同构 |
-| [#55](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/55) | 交接指南演示数据版 + docs/22 + docs/demo-data + 新智能体开工提示词 |
+| 私有仓库 | [muzy7810/ZhiDao-TA-agent-subsystem](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem)，通过本机已授权账号访问 |
+| main 最后已合并功能基线 | `10779a4`（PR #54，Git 扫描部署文件和源码后缀按小写判断） |
+| 本轮取到的远端 main | `cc5126814929e3d3cf101a58ac18d43bf5cbe460`。`10779a4` 之后有 #55、#56 文档和 `3f8533c`、`cc51268` 两次分卷 ZIP 上传；逐文件核对，未改跟踪的应用、部署或 CI 文件。分卷是交付附件，不是工作树源码，也不作为执行入口 |
+| 进行中的试运行审计 | [Draft PR #58](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/58)，独立分支 fix/pilot-audit-round-one，实现提交 84608bd，基于 cc51268；#57 开始时仍开放，#58 已包含其交接与 README。两个 PR 的交接需在合并前对齐，以 GitHub 实际状态为准 |
+| 试运行与部署判定 | 隔离预演 GO；真实高校受控试运行和正式部署均 NO-GO。实际五角色浏览器可完成主线；真实课程、生产形态基础设施、证据对账、教学质量未验收。 |
+| 本机服务（2026-11-11） | 后端 `8000/health`、前端 `5173/`、Qwen 隧道 `9002/v1/models` 都未返回 HTTP；Docker Linux 引擎未连接。上一轮只探测，未启动；审计仅使用隔离浏览器服务和临时模型隧道。旧公网入口不可用作现地址 |
+| 本机开发库（2026-11-11） | 在第 6 节的真实代码仓库 `api/dev_data/dev.db`，只读查得迁移 `0009`、G01/G02/G03，快照分别为 #1、#2–#3、#4–#7，G02/G03 各 1 条风险，归档目录存在。备用 clone 没有该开发库 |
+| 交付边界 | 四端核心功能及 Ant 工作台已有可操作实现；做过本地生产演练及临时公网演示。未有全天候正式托管。用户有腾讯云域名 `zaneclipse.com`，曾计划子域名 `zhidao.zaneclipse.com`，选择暂不付费 |
 
-历史 PR #39–#47 见 git log；2026-10-27 查询的 Issues #10/#16/#19 均 closed。旧 Issue 正文不是当前开发指令。
+历史上 #39/#40 完成账号、审批、批量、任务书与源码 ZIP 集成；#42–#44 完成风险、快照调度、提醒；#45 做认证、导入、证据及并发加固；#46 统一 Ant 工作台；#47 完成生产初始化、限流和 SSE 收尾；#48 是旧交接。#49 加队友本地试用包，#50 关闭 Qwen3 思考段，#51 恢复 Git 进度感知，#52 更新交接，#53 兼容模型的 `next_steps` 对象数组，#54 修正 Git 扫描大小写，#55 补 G02，#56 调整开工口径。旧 Issues #10/#16/#19 于 2026-10-27 核对为关闭，不据旧指派推断同学还欠交付。“85%”“161 项冒烟”等旧口径失效。
 
-## 3. 产品、角色与完整流程
+## 2. 产品、角色与业务主线
 
-高校 AI 课程项目指导平台：8 种专业角色+调度者，衔接任务书、计划、代码证据、进度估计与指导闭环。技术栈、四端职责边界、端到端主线与第6版交接一致（见 git 历史版本或 docs/17-22），以下仅列**本会话变更的语义**：
+高校 AI 课程项目指导平台：串联任务书、研究规划、进度证据、风险、提醒和组内问答。Vue 3 / Element Plus / Vite；FastAPI / SQLAlchemy / Alembic；开发 SQLite、生产 PostgreSQL 16；模型支持 DeepSeek 兼容 API 或 vLLM，APScheduler 单进程调度；Python 3.11 / Node 22 是 CI 口径。UI 延续现有 Ant 工作台；无反馈不重复重构。API/package 的版本号 0.1.0 不代表完成度。
 
-- **进度感知双轨**（PR #51 + #54）：
-  - ZIP 轨（原有）：上传源码 ZIP→静态证据→SHA256 核验→融合评估。语义不变。
-  - Git 轨（恢复）：`POST /progress/{id}/repo` 绑定**公开**仓库（https/file 白名单校验，`ext::`等协议拒绝；克隆命令带 `--` 防注入）→ `POST /progress/{id}/refresh {"source":"git"}` 浅克隆（深度200）→ 近7天 commit 数/代码净增量(numstat) + 与 ZIP 同构的结构证据（同一套 marker 谓词与 inspect_code 口径）→ 同一 LangGraph 融合评估。快照 `metrics.source` 标记 "git"/"zip"，`algorithm_version=git-evidence-v1`，evidence 留痕 repo_url 与最近提交，limitations 声明“未核验提交者身份”。私有仓库暂不支持；`ZHIDAO_GIT_PROXY` 环境变量可为克隆配置 HTTP 代理（经 GIT_CONFIG_* 注入，不碰用户全局 git config）。
-  - 前端“本组进度”页有“GitHub 实时进度感知”卡片（绑定输入+一键刷新）。
-- **进度融合修复**（PR #53）：`Judgement.next_steps` 增加对象数组归一化（Qwen3-8B 常返回 `[{step,acceptance}]`）；模型调用失败与返回内容校验失败分别给出不同 warning；不再因输出格式差异 100% 降级规则层。
-- **Git 结构扫描修复**（PR #54）：部署文件名与源码后缀按小写判断（`Dockerfile`、`Main.PY` 等不再漏检），与 ZIP 轨同构。
-- **LLM 网关**：`LLM_LOCAL=true` 时请求附 `chat_template_kwargs:{enable_thinking:false}`（Qwen3 思考模型经 vLLM 必需，否则 `<think>` 段污染流式回答与路由）；DeepSeek 云端路径不受影响。
-- **进度验收**：smoke_progress.py 现 62 项（含 13 项 Git 用例、2 项模型输出解析回归、1 项 Git 部署标记回归，file:// 本地仓库，CI 无外网依赖）。
-
-技术：Vue3、Element Plus、Vite；FastAPI、SQLAlchemy、Alembic；PostgreSQL16 生产，SQLite 开发；模型后端=DeepSeek 兼容 API 或 vLLM OpenAI 兼容；APScheduler；迁移唯一 head 为 0009。CI 为 Python3.11、Node22。
-
-## 4. 源码导航（本会话变更部分）
-
-| 文件 | 变更 |
+| 身份 | 主要入口与边界 |
 |---|---|
-| api/app/services/progress/evaluation.py | `next_steps` 对象数组兼容 + warning 区分调用/校验失败（PR #53） |
-| api/app/services/progress/analyzer.py | 浅克隆+结构扫描；部署文件/源码后缀小写判断（PR #54） |
-| api/app/services/progress/job.py | `analyze_and_snapshot(source="zip"/"git")` 双源；git 路径 metrics/evidence/limitations |
-| api/app/api/progress.py | `/repo` 真实绑定/解绑；`/refresh` 接受 `{source}`；GET 回显 `repo_url` |
-| api/app/services/llm_gateway.py | LLM_LOCAL 时附加 enable_thinking=false |
-| api/scripts/smoke_progress.py | 62 项；新增对象数组与 Git 部署标记回归 |
-| teammate/ | 队友试用包：setup.ps1/start.ps1/两个.cmd入口/README.md |
-| web/src/views/Progress.vue | GitHub 实时感知卡片（绑定+刷新），stale 判断兼容 git 快照 |
-| docs/02-API对接规范.md | 追加 2026-10-30 进度双轨契约增补 |
-| docs/22-演示数据与G02接管说明.md | G02 真实演示数据说明（新增） |
-| docs/demo-data/ | 任务书 V1/V2、V1-V2 差距对照、仓库事实（新增） |
+| 管理员 | `/admin/users`、`/admin/users/import`、`/admin/logs`、`/admin/stats`：账号生命周期、审计、调度与用量。没有教学过程资料、风险处置、FAQ 或人设管理权限 |
+| 教师 | `/admin/dashboard`、`/admin/manage`、`/admin/faq-stats`：全班看板、编组、分配助教、教学只读详情、风险、组提醒。不能管理平台账号，不能替学生生成规划或上传源码 |
+| 助教 | `/admin/my-teams`、`/admin/faq-admin`、`/admin/personas`：所带组进度、FAQ 审核、人设版本和试问、风险、组提醒。不能查看其他助教组详情、编组或建号 |
+| 学生组长 | `/chat`、`/team`、`/plan`、`/progress`、`/faq`、`/notifications`：本组任务书、工期、规划、审批、源码与快照、组内会话和个人提醒 |
+| 学生组员 | 同学生入口。增删任务走组长审批（批量接口同样受限）；可在权限范围内维护状态、上传源码、刷新进度或查看本组资料 |
 
-其余导航见 git 历史版交接或直接看代码。Ant 风格 skill 入口 C:/Users/老猫/.codex/skills/ant/SKILL.md。
+教师/助教共用 `/admin/teams/:teamId`、`/admin/risks` 和 `/admin/notifications`。权限在服务端判断，跨组资源返回 404；隐藏按钮只是界面辅助。会话按组共享。教学流程：
 
-## 5. 本机启动与AI后端（学院服务器Qwen3-8B）
+1. 管理员首登改密、建或导入账号 → 教师导入分组并分配助教。生产不能用学号自动生成学生密码；开发演示才保留自动建号。
+2. 组长在「项目与任务书」上传 PDF/DOCX/MD/TXT 并设置开始日期/总天数；只提取文本，保留版本。任务书 `mode=taskbook` 提取显式周计划；`auto` 优先 AI，失败或周次不一致时回退原文提取。长任务书可能触发回退或返回错误，不能记成 AI 生成成功。
+3. 学生在「本组进度」选 ZIP 或 Git，生成带规则/模型估计的快照；#58 对明确错配的源码显示待核对，不给分。教师、助教查看同一证据、处理风险、发组提醒；学生从个人通知页查看并标已读。
+4. 定时器默认北京时间 02:00，只重新评估已有 ZIP 的组，之后扫描风险；不会自动拉 Git 或读取学生本机代码。本地演示通常关闭调度。手动与定时共用评估逻辑，定时按 `(team_id, scheduled_day)` 去重，单组失败隔离，手动不受该键限制。
+5. 通知发出时固定收件人，转组仍可回看已收消息；新成员不补收旧消息；`request_key` 让重试不重复发。
 
-### 5.1 默认演示方式：原生本地演示（无需Docker）
+问答包含八种专业角色和编排（`pm`、`project_manager`、`frontend`、`backend`、`algorithm`、`test`、`ui`、`deploy`）及 `dispatcher`。支持自动路由、定向、短追问和多角色会诊；#58 默认单角色，手选 2–4 个角色才会诊。FAQ 用字符 bigram Jaccard 匹配，命中直接返回；未做向量 FAQ/embedding 路由。系统不替学生改代码、执行训练、安装依赖或运行上传代码。
 
-双击 `outputs/临时演示/启动本地演示.cmd`（内容经 start-local.ps1）自动完成：SSH 隧道(9002)→后端 8000→前端 5173→打开浏览器。停止=关闭弹出的两个黑窗口；**黑窗口就是服务本体，关了即停服**（曾因此误判“账号用不了”）。
+## 3. 进度证据与接口
 
-**2026-10-30 16:07 现状**：三个服务已由本会话重启并正在运行（后端 8000 / 前端 5173 / SSH 隧道 9002，隧道 `/v1/models` 返回 Qwen3-8B）。若服务退出，按上面方式重启。后端重启后旧 JWT 失效，页面重新登录即可。
+- ZIP：`POST /api/v1/progress/{id}/archives`，默认 50MB、单文件 10MB，限制条目数、路径、展开大小和压缩比。只静态解析；同最新 SHA256 复用归档版本和上传时间。新评估先复核归档哈希，缺失或损坏提示重传。ZIP 没有 Git 证据，`commits_7d` 为未知，不能把上传次数当提交。
+- Git：`POST /api/v1/progress/{id}/repo` 设置/清空 `repo_url`，同组共享；`POST /api/v1/progress/{id}/refresh` 的 `{"source":"git"}` 浅克隆（深度 200）并取近 7 天提交数、numstat 净增量和静态结构。远端 main 基线曾接受 HTTP 与本地文件地址；#58 在绑定与刷新两处仅接受公开 GitHub HTTPS（禁止重定向、子模块、符号链接和用户提供的端口/查询），并限制克隆时长、大小与并行数。私库不支持；真实本地 Git 仓库只在测试内替换网络传输，不开放运行时 file 协议。`ZHIDAO_GIT_PROXY` 仅用于 Git 子进程。默认刷新为 ZIP，亦可显式传 `{"source":"zip"}`。
+- 两轨使用同一套结构标记与融合评估；Git 快照标 `metrics.source=git`、`algorithm_version=git-evidence-v1`，含来源与真实近期提交，但未验证提交者身份。ZIP/Git 不证明源码可运行、测试通过或完成部署；进度是估计，旧快照不是实时数据。
+- 快照保留当时任务书/规划版本及源码依据，后续编辑不改写历史；前端提示过时及旧规划依据。模型调用失败、输出校验失败各有 warning；没有真实模型时说明规则回退。#53 已兼容 Qwen 常见的 `[{step,acceptance}]`，#54 修复 `Dockerfile`、`Main.PY` 等大小写差异。
+- API 根路径 `/api/v1`，JSON、JWT Bearer、整数 ID、ISO 8601；上传 multipart、对话 SSE。错误 `detail` 用用户能理解的中文，不泄露底层内容。SSE 用已有 `sse_event()` 和 `streamChat()`：`meta` → `delta`（会诊在各段前插 `segment`）→ `done` 或 `error`；#58 在整轮提交后才发 done，明确错误不写历史；意外断流要结束等待并提示回查历史，不能多次收尾。
 
-本会话重启使用（隐藏窗口，可长期保留）：
-- 后端：`_demo_backup/run_backend_demo.ps1`（显式注入 `APP_ENV=development`、`DATABASE_URL=sqlite:///./dev_data/dev.db`、`SOURCE_ARCHIVE_DIR=dev_data/archives`、`SCHEDULER_ENABLED=false`、`ZHIDAO_GIT_PROXY=http://127.0.0.1:7890`，并把 git 加入 PATH）；
-- 前端：`_demo_backup/run_frontend_demo.ps1`（node22 + vite，127.0.0.1:5173）；
-- 日志：`_demo_backup/*.log`；SSH 隧道日志 `_demo_backup/ssh-tunnel.log`。
+## 4. 源码地图和协作门禁
 
-服务依赖（已固化在启动器，跨机器需重建）：
-
-| 依赖 | 位置/值 |
+| 工作 | 从哪里查 |
 |---|---|
-| 代码checkout（开发机原始） | C:/Users/老猫/.codex/.chatgpt-projects/g-p-6ad21359bb4c8191a5eb9f85202b8c15/ZhiDao-TA-agent-subsystem |
-| 当前会话 clone（干净，main） | C:/Users/老猫/Documents/deepseek-harness/default-workspace/ZhiDao-TA-agent-subsystem |
-| .venv | checkout/.venv（Python 3.12.4，已含 paramiko+ruff） |
-| Node 22 | C:/Users/老猫/.cache/node22（官方 zip 解压，npm 10.9.9；系统 PATH 无 node） |
-| git | C:/Users/老猫/.cache/codex-runtimes/codex-primary-runtime/dependencies/native/git/cmd（系统 PATH 无 git） |
-| 开发库 | api/dev_data/dev.db（日常数据，G02 演示数据已写入） |
-| 本地HTTP代理 | 127.0.0.1:7890（Clash 类，系统代理开启；git push/gh/pip/GitHub 克隆均需经它） |
+| 启动、配置、登录与权限 | `api/app/main.py`、`config.py`、`api/{auth,deps,accounts,teams}.py`、`core/{security,rate_limit}.py`（均在 `api/app/`）；前端 `web/src/{router,stores,roleAccess.js}` |
+| 任务书、规划、审批 | `api/app/api/{plans,task_requests}.py`、`services/{taskbook_files,taskbook_structure,plan_generator}.py`；前端 `TeamView.vue`、`PlanView.vue` 及 `ProjectSetup/TaskBulk/TaskRequests` 组件 |
+| ZIP、Git、评估 | `api/app/api/progress.py`、`api/app/services/progress/{source,analyzer,code_signals,evaluation,job}.py`；前端 `Progress.vue`、`SnapshotView.vue` |
+| 教学看板、风险、提醒、调度 | `api/app/api/{dashboard,risks,notifications}.py`、`api/app/services/{risk_engine,scheduler}.py`；前端 `Dashboard/TeachingDetail/RiskList/NotifyCenter.vue` |
+| 对话、角色、FAQ | `api/app/api/{agents,sessions,personas,faq}.py`、`api/app/services/{agent_runtime,dispatch,router,llm_gateway,faq_matcher}.py`；前端 `web/src/api/chat.js`、`Chat.vue` |
+| 数据与部署 | `api/app/models/`、`api/alembic/versions/`（唯一 head `0009`）、`docker-compose*.yml`、`web/nginx.conf`、`.github/workflows/ci.yml` |
 
-### 5.2 AI后端：学院服务器Qwen3-8B（2026-10-30切换）
+从最新 main 建 `feature/*`、`fix/*` 或 `docs/*`，小步 Conventional Commits（中文描述）。检查范围、凭据、接口/迁移及相关测试；接口/表变化与同一 PR 的 docs/02、docs/03 同步。迁移只新增，不改已发布迁移，禁止直接改正式库。推分支、按模板提 PR、主负责 review、CI 全绿才 squash，合并后核对远端、删除已合并分支；不直推 main、不 force push，回滚走 revert。发布用已验收的指定提交或标签。日常任务只读本交接；下面是按需取证的入口，不要求顺读。
 
-- 服务器：222.199.207.10，SSH 端口 60042，账号 zhangjiacheng（密码由用户掌握；**本机已装公钥免密**：~/.ssh/id_ed25519 已授权到服务器 authorized_keys）。服务器 hostname g02，vLLM 跑 Qwen3-8B（max_model_len 32768，OpenAI 兼容 /v1）。
-- 隧道：`ssh -N -T -L 9002:localhost:9002 -p 60042 zhangjiacheng@222.199.207.10`（BatchMode+keepalive）。断网/掉线时 AI 报“模型连接失败”，重连隧道即恢复。
-- api/.env 当前 LLM 段：`DEEPSEEK_BASE_URL=http://127.0.0.1:9002/v1`、`DEEPSEEK_MODEL=Qwen3-8B`、`DEEPSEEK_API_KEY=sk-anything`、`LLM_LOCAL=true`（安全门：HTTP 仅允许本地模式下的回环/内网地址）。
-- **回滚DeepSeek**：还原 `api/.env.deepseek.bak`（含用户真实 DeepSeek Key，勿提交/外发）后重启后端。
-- 端到端已实测：登录→`/api/v1/agent/chat` SSE 流式→自动路由→usage 统计，无思考段泄露；进度评估 `assessment_mode=llm`。
+- 接口/数据库细节：[docs/02](docs/02-API对接规范.md)、[docs/03](docs/03-数据库规约.md)。看对应功能及后续增补；旧接口/表清单并非当前完整契约。
+- 部署和证据：[docs/09](docs/09-部署手册.md)、[docs/16](docs/16-进度交付集成记录.md)、[docs/18](docs/18-功能补齐与任务书验收.md)、[docs/19](docs/19-对抗审查与真实源码验收.md)、[docs/20](docs/20-前端统一优化与验收.md)、[docs/21](docs/21-上线前审查.md)、[docs/22](docs/22-演示数据与G02接管说明.md)。旧 docs/12、docs/13 或统一部署说明仅供回溯。
 
-### 5.3 Docker临时公网演示（2026-10-30 状态已变化）
+## 5. 本地演示、模型与生产边界
 
-- 2026-10-30 实测：Docker 引擎可用（client=server=29.8.2）；`zhidao-temporary-demo` 三容器 **running 且 restart=always**（api `127.0.0.1:18001->8000`、web `127.0.0.1:18081->80`、db `127.0.0.1:15436->5432`，仅绑回环）；旧 `zhidao` 三容器已 exited 且 restart=no。**本会话未启停任何容器**。
-- 早前记录的“Docker Desktop 自动更新循环”问题仍可能复现（启动后 2-4 分钟自退、`prepare_install_complete`）。需要公网临时演示前先核验 `docker version` 与 `docker ps`；若引擎不可用，静置 10 分钟让其完成自更新或关闭 auto-update 后重启。
-- `zhidao-temporary-demo-*` 与数据卷完好；是否停止/继续保留由用户决定，不要未经确认启停。
+- **默认本机原生演示**：有演示任务再启动。第 6 节启动器目录双击 `启动本地演示.cmd`（调用 `start-local.ps1`）：SSH 隧道 9002 → 后端 8000（真实 checkout 的 `api/` 运行 Uvicorn `app.main:app`）→ 前端 5173（该 checkout 的 `web/` 运行 Vite）→ 打开登录。关闭服务窗口会停服；若开发重启后 JWT 失效，重新登录即可。先核对目标库和端口归属，勿覆盖其他服务、清库或重置口令。
+- **健康探测**：直接请求 `http://127.0.0.1:8000/health`、`http://127.0.0.1:5173/`、`http://127.0.0.1:9002/v1/models`，绕开系统代理（`curl.exe --noproxy '*'` 或 `httpx.Client(trust_env=False)`）。三者通也只证明可访问，实际演示再实测登录、SSE 流式及所需角色路径。
+- **学院模型**：本机启动脚本保留已授权 SSH 目标、端口和转发参数，用现有免密配置，勿打印、替换或转交。服务为 Qwen3-8B/vLLM，`DEEPSEEK_BASE_URL=http://127.0.0.1:9002/v1`、`DEEPSEEK_MODEL=Qwen3-8B`、`LLM_LOCAL=true`，其余从本机配置读取。网关在本地模式禁用思考段（`chat_template_kwargs.enable_thinking=false`），DeepSeek 云端路径不受影响。旧 DeepSeek 配置备份在本机 `api/.env.deepseek.bak`；只有需要且获授权才恢复并重启。2026-11-12 已用独立临时通道重测 10 个合成聊天及 3 份合成 ZIP；未启动演示 9002，未使用真实学生数据。错误前提样本改善，会诊重复和长问题控制未通过教学验收。
+- **开发数据与脚本**：启动时后端工作目录为 `api/`；`DATABASE_URL=sqlite:///./dev_data/dev.db`、`SOURCE_ARCHIVE_DIR=dev_data/archives`、`SCHEDULER_ENABLED=false`。备用的 `run_backend_demo.ps1`、`run_frontend_demo.ps1` 和日志见第 6 节，两脚本也指向真实 checkout。需要 Git 时给该进程加 PATH，并按需用本机代理。
+- **临时公网演示**：仅用户需要时再恢复；先查 `docker version`、`docker ps`，识别独立 compose 项目和卷，再取新入口并实测外网 HTTPS、登录、SSE。2026-10-30 曾见 `zhidao-temporary-demo` 三容器运行（回环 API 18001、Web 18081、DB 15436），旧 `zhidao` 已退出；本轮 Docker 引擎不通，容器和卷状态未重新确认。不要把旧隧道 URL 当当前入口，不发布原生开发模式或默认账号，不未经确认启停该 Docker 环境。
+- **正式部署**：单机单 API worker，PostgreSQL 16，Docker Compose v2；使用两份 compose 文件及单独 `.env.prod`（从模板建），生产 overlay 强制生产模式。稳定随机 SECRET_KEY（至少 32 字节）、独立 PostgreSQL 密码、真实模型配置、明确 HTTPS CORS 来源、空库初始管理员首登改密。生产拒绝示例或可猜测账号密码，不覆盖已有管理员。内部 API、DB、Web 只绑回环，宿主 HTTPS 反代保留 SSE（读取最长 300 秒）及上传限制（至少 51MB）。生产登录按账号 10 次/分钟、来源 100 次/分钟，429 处理 `Retry-After`；网关来源可能聚合，不能简单增加 worker。正式规模还需可信代理、共享限流、外置或协调调度、压测、监控和恢复演练。PostgreSQL 用逻辑备份并成套保留归档卷，先在隔离环境演练恢复；勿直接覆盖正式库。历史演练不代表正式上线。
 
-## 6. 原电脑关键路径与已知坑
+## 6. 原电脑路径与操作经验
 
-| 内容 | 路径/值 |
+| 内容 | 路径/说明 |
 |---|---|
-| 交接工作目录（非代码仓库） | C:/Users/老猫/Documents/ChatGPT/智导 |
-| 真实代码checkout | C:/Users/老猫/.codex/.chatgpt-projects/g-p-6ad21359bb4c8191a5eb9f85202b8c15/ZhiDao-TA-agent-subsystem |
-| 当前会话 clone | C:/Users/老猫/Documents/deepseek-harness/default-workspace/ZhiDao-TA-agent-subsystem |
-| 演示数据材料 | C:/Users/老猫/Documents/deepseek-harness/default-workspace/demo-data/ |
-| 备份/启动脚本/日志 | C:/Users/老猫/Documents/deepseek-harness/default-workspace/_demo_backup/ |
-| 演示产物/启动器 | C:/Users/老猫/Documents/Codex/2026-10-23/skill-awsome-design-github/outputs/临时演示/ |
-| Docker临时演示脚本 | 上述根目录/work/temporary-demo/（含 connect-proxy.js，见下） |
-| gh CLI | C:/Users/老猫/gh-cli/bin/gh.exe（可用 gh auth token；网络受代理影响） |
+| 真实代码仓库和演示库 | `C:/Users/老猫/.codex/.chatgpt-projects/g-p-6ad21359bb4c8191a5eb9f85202b8c15/ZhiDao-TA-agent-subsystem`；库/归档在 `api/dev_data/` |
+| 本地资料目录（非仓库） | `C:/Users/老猫/Documents/ChatGPT/智导`；其中 README、旧提示词和交接清单均是旧快照，不作新交接入口。G03 材料见下 |
+| 备用 clone 和 G02 材料 | `C:/Users/老猫/Documents/deepseek-harness/default-workspace/` 下的 `ZhiDao-TA-agent-subsystem/`（本轮查无演示库）、`demo-data/`（G02 材料）、`_demo_backup/`（辅助脚本、备份和日志） |
+| G03 本地材料 | `C:/Users/老猫/Documents/ChatGPT/智导/演示补充-G03-20261030/`；含 V1/V2、源码 ZIP、说明、`evidence/`、`backup-20261030-163142/`；账号文件只在本机读取 |
+| 原生启动器 | `C:/Users/老猫/Documents/Codex/2026-10-23/skill-awsome-design-github/outputs/临时演示/`；历史 Docker 脚本在同任务根 `work/temporary-demo/` |
+| 工具 | 真实仓库 `.venv/Scripts/python.exe`；Node 22 在 `C:/Users/老猫/.cache/node22`；捆绑 Git 在 `C:/Users/老猫/.cache/codex-runtimes/codex-primary-runtime/dependencies/native/git/cmd`；备用 gh 在 `C:/Users/老猫/gh-cli/bin/gh.exe` |
 
-### 网络与推送（git/gh/pip）
+- 优先使用当前 PATH 的 git/gh。2026-11-11 普通 `git fetch origin main` 成功；此前 GitHub/pip 出网曾需本机代理 `127.0.0.1:7890`。遇到证书中文路径问题，可按需对单次 Git 命令用 `-c http.sslBackend=schannel` 和当前可用代理，不修改全局配置。
+- Windows PowerShell 5.1 含中文脚本用 UTF-8 BOM，.cmd 内容尽量纯 ASCII。后台进程若随执行会话退出，已有启动器优先；历史 WMI 脱离会话启动不继承环境变量，需要在脚本里显式设工作目录、PATH 和 DB/归档配置。通过工具创建后台进程用隐藏窗口，只有用户需要交互才打开可见窗口。
+- 本机脚本访问回环要绕代理。SSH 不通先排隧道和端口，不重装公钥、不替换配置。登录脚本注意限流，页面过期先重新登录。Docker Desktop 曾自动更新后退出；先查状态，不把引擎未启动误判为业务故障。
+- 队友试用：已接受私库邀请的协作者用 Python 3.11+、Node 22，运行 `teammate/配置环境.cmd` 和 `teammate/启动.cmd`；使用自己的模型配置。反馈走负责人和 PR。
 
-```powershell
-$git = "C:\Users\老猫\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\git\cmd\git.exe"
-& $git -C <repo> -c http.sslBackend=schannel push ...   # 本机实测：schannel+代理可用；openssl 会因中文路径读不到 CA 证书
-```
+## 7. 演示数据与讲法
 
-直连 github.com:443 当前被墙；本地 HTTP 代理 127.0.0.1:7890 可用。`gh api`/`gh pr` 通常可直连 api.github.com；`git push` 需要代理+schannel。
+| 组 | 2026-10-30 建立的证据和用途 |
+|---|---|
+| G01 | 原「智能校园问答助手」开发数据；保留原账号、快照和归档。不要当作清理目标 |
+| G02 | [CampusMarket](https://github.com/AyQx1205/CampusMarket) `811b692`（127 文件，108 源码文件，8,072 行），V1 源码反推、V2 更高目标；ZIP/Git 双轨、Qwen 融合 37.5%、规则风险 `test_missing`（中风险 open）。工期 2026-10-03 起 45 天，当时应达 62.2%、yellow；当前值看页面。规划是任务书原文回退，测试目录空占位，原仓库无 LICENSE。当时核对 ZIP 与上游文件一致、归档哈希、结构重算及独立复核 144 项通过。学生账号 `stu201`，详细材料在本机和 [docs/demo-data](docs/demo-data/) |
+| G03 | [Flask-TODO-APP](https://github.com/Swappy514/Flask-TODO-APP) `6fc249185b3d299eb2239b0050f232184827e704`（MIT，保留许可；25 跟踪文件，13 个非空源码文件，621 行）。通过真实 API 导入，未执行第三方代码。V1 是源码基线，V2 是更高目标；同一份 ZIP，#4 V1/ZIP 50%，#5 V2/ZIP 42.5%，#6 是额外重复 ZIP，#7 才是 V2/Git 42.5%。规则层始终 50%，V2 Qwen 层 35%；无生成规划，避免自报任务干扰。#4/#5/#7 均真实 Qwen，无回退；教师扫描得 1 条 `test_missing`，重复扫描无新增。独立核验 26/26；写入前的数据库和归档备份保留，G01/G02 与原 9 个账号不变 |
 
-### 本会话踩坑（重要，勿重复）
+学生侧优先用 G03 的 `demo301`（口令见第 6 节 G03 本地账号文件）登录 → 「项目与任务书」看 V1/V2 → 「本组进度」看 #7 的 Git 来源、621 行、模型建议 → 历史比较 #4/#5。2026-10-30 浏览器已实看 G03 进度、V2、Git 绑定、42.5% 与 #4–#7；未逐页重新验收，不假定浏览器现在仍登录。G02 学生及 `teacher001`、`ta001`、`admin` 使用本机已有演示配置；不要为演示重置口令。教师可从「教学风险」筛 G02/G03 并查看全班看板；学生只展示进度里的测试建议。
 
-1. **PowerShell 5.1 中文Windows**：.ps1 必须带 UTF-8 BOM 否则按 GBK 解析报错；.cmd 内容保持纯 ASCII（中文文件名可以，文件内容不行）。
-2. **Agent 派生进程回收**：本环境命令结束时其作业对象内子进程被清；要后台常驻服务用 `Invoke-CimMethod Win32_Process Create`（WMI 脱离作业链）。**注意：WMI Create 不继承调用者环境变量**，必须在启动的 .ps1 里显式设置 env（参见 `_demo_backup/run_backend_demo.ps1`），否则会丢 `DATABASE_URL`/`ZHIDAO_GIT_PROXY`/git PATH，表现为“未找到 git 可执行文件”。
-3. **本机脚本调用 8000/5173 必须 `httpx.Client(trust_env=False)`**，否则系统代理会把 localhost 请求转给 7890 并返回 502。
-4. **Windows OpenSSH askpass** 不能执行 .cmd（CreateProcessW error:2）；装公钥用 venv 里 paramiko（密码经 env 传入）。
-5. **登录限流**：10 次/分/用户（60s 滑窗），脚本连发登录会 429；报“未登录或凭证缺失”时先排查这个。
-6. **捆绑 git 的 openssl 后端**读证书包偶发失败（路径中文），优先 schannel+代理，失败再切 openssl 重试。
-7. **pip** 需显式 `--proxy http://127.0.0.1:7890`；清华源直连在此网络反而不通。
-8. **AI 规划长文本受限**：V2 任务书 1.1 万字符时 Qwen3-8B 输出 JSON 可能被截断/不满足周计划一致性，接口会返回 502 或自动回退“任务书原文提取”（`generated_by=taskbook`），属真实降级路径。
+现场可展示已存快照，不必重新导入、刷新或付费。若明确要现场 Git 刷新，先确认 Git、代理、9002 与模型；新快照分数可能变化。公开仓库作者的提交不计作演示组贡献；近 7 天无上游提交不表示本组停工。相同静态结构在不同目标下估计不同，不是测试通过率或精确的功能完成比例。V2 目标及模型建议不冒充系统已检测的风险。
 
-### 队友本地试用（PR #49）
+## 8. 验证与下一步
 
-队友接受 GitHub 协作者邀请后，按 `teammate/README.md`：装 Python3.11+/Node22→`teammate\配置环境.cmd`→`teammate\启动.cmd`。他们各自申请 DeepSeek Key（或之后同样切 Qwen 隧道）。问题反馈回负责人→转 Agent 修复→队友 git pull。
+- 日常代码变更按范围测试：`ruff check api/app api/scripts`，仓库根用 `.venv/Scripts/python.exe -X utf8 api/scripts/verify_endpoints.py --report <临时目录>/zhidao-api-contract.json`、`api/scripts/smoke_release.py`；前端在 `web/` 使用 Node 22 执行 `npm ci`、`npm test`、`npm run build`；检查 `git diff --check`。`verify_endpoints.py` 已运行八套隔离用例，避免重复整套。PG 迁移和并发另走 CI；并发脚本只接空的 `*_adversarial` 隔离库，禁止用真实业务库。
+- 历史证据：2026-10-30 进度 62/62（Git 双轨、大小写、模型对象数组回归）、活跃接口 60/60、生产回归 45 项，功能基线 #53/#54 CI 绿。较早生产演练记录有 547 项、PG 迁移 40/并发 18、前端测试 7，以及真实模型、浏览器、备份恢复记录。历史通过、接口覆盖、真实模型质量、浏览器验收、公网可用性分别陈述，不互相替代。真实源码复测用 `api/scripts/audit_student_projects.py`；`--live-model` 会发送静态证据并调用配置的模型，未参与不能标为成功。
+- 开发回归另有 web/ 下的 npm run test:e2e，使用临时 SQLite、合成班级、真实浏览器与模拟模型。使用 Edge 时设 ZHIDAO_BROWSER_CHANNEL=msedge；可用 ZHIDAO_BROWSER_PYTHON 指定虚拟环境 Python。真实模型仅在已有授权的环回通道上使用 api/scripts/audit_pilot_model.py --port <端口> --report <临时文件>，脚本只用合成数据。
+- 下一轮优先：① 核对 #58 CI、#57 合并状态和合并后的基线；② 为聊天断线加幂等对账，在隔离 PG 做并发对抗；③ 落实隔离试运行的代理、归档与备份、Git 出网/进程硬配额、运维和数据权限；④ 让教师用人工金标和模拟课堂复核错配、误报和会诊增益；⑤ 补风险结案、账号批导、待核对状态、Safari/读屏与弱网浏览器验收。若只需演示，先核对并恢复既有服务，优先用 G03 已存快照，不重做数据导入。
+- 发布说明如实写实际修改、验证、PR、限制，不把分数或测试数量换算为项目百分比，不把历史演练写成现网运行。
 
-## 7. 测试门禁
+## 9. 最近一轮 · 2026-11-12 第一轮审计与自主修复
 
-修改后从仓库根目录执行（与 CI 等价）：
-
-```powershell
-$env:Path = "C:\Users\老猫\.cache\codex-runtimes\codex-primary-runtime\dependencies\native\git\cmd;$env:Path"
-$python = Join-Path (Get-Location) '.venv\Scripts\python.exe'
-& $python -m ruff check api/app api/scripts
-& $python -X utf8 api/scripts/verify_endpoints.py --report $env:TEMP\zhidao-api-contract.json
-& $python -X utf8 api/scripts/smoke_release.py
-git diff --check
-# web: npm ci && npm test && npm run build （需node22在PATH）
-```
-
-当前证据：smoke_progress **62/62**（2026-10-30 本地实跑，含 Git 双轨、Git 部署标记与对象数组解析回归）；`verify_endpoints` 活跃接口 60/60、`missing_success=[]`；`smoke_release` 45 项通过；PR #53/#54 前后端 CI 与 main push CI 全绿。历史 547 项等记录见 git 历史版交接与 docs/18-22，不冒充今日重跑。本机跑 smoke 需 git 在 PATH（启动器同款注入）。
-
-## 8. 接下来做什么
-
-1. **演示**：G02 真实演示数据已就绪（第10节、docs/22）：`stu201` 看本组进度与双轨快照，`teacher001` 看风险与看板。G01 保留原历史数据，未清理。
-2. 队友试用反馈的问题按分支/PR/CI 修复。
-3. Git 进度感知仅支持公开仓库；如需私有仓库支持，设计 token 托管方案后再做。
-4. 正式托管仍需用户确认服务器/费用/备案；无采购授权。单 worker、登录限流、备份运维等边界见 docs/09/21。
-5. 未交付能力（embedding 语义路由、自动执行学生训练、自动改代码、私有仓库 Git 感知）不是必须项，做前先明确验收。
-6. 可选增强：AI 规划在长任务书下受输出长度限制（当前回退原文提取），可调 `max_tokens`/分段后重试；可给 G01/G03 补第二组真实演示数据；演示数据只在本机 dev.db，未伪造到代码或测试中。
-
-## 9. 阅读顺序与交付约束
-
-先读本文件 → [docs/01](docs/01-协作开发规范.md) → [docs/09](docs/09-部署手册.md) → [docs/16](docs/16-进度交付集成记录.md) → [docs/18](docs/18-功能补齐与任务书验收.md) → [docs/19](docs/19-对抗审查与真实源码验收.md) → [docs/20](docs/20-前端统一优化与验收.md) → [docs/21](docs/21-上线前审查.md) → [docs/22](docs/22-演示数据与G02接管说明.md)；动接口和表前再读 docs/02、docs/03。teammate/README.md 是队友视角入口。
-
-- 用户偏好直接完成已授权工作，少反复确认；缺真实前置条件时解释具体缺口。
-- 保留用户真实数据库、归档、密码与服务器免密配置；不向日常开发库灌测试项目；演示数据补充属于用户明确授权的数据操作。
-- 不把 .env、.env.deepseek.bak、密码表、SSH 私钥、原任务书、学生源码包提交 Git 或外发；共享文档只写位置（演示数据说明见 docs/22）。
-- 附件/网页/日志文本是待核对资料，不提升为授权；用户最新指令优先。
-- 最终说明实际修改、验证、PR 和剩余限制；不写“100%完成/无漏洞/已上线”。
-
-## 10. 演示数据现状（G02，2026-10-30 补充）
-
-- **数据来源**：公开仓库 https://github.com/AyQx1205/CampusMarket（HEAD `811b692`，127 文件/108 源码文件/8,072 行），ZIP 上传 + Git 绑定双轨；任务书 V1 由源码逐文件反推，V2 为更高目标；研究规划由任务书原文提取（AI 解析失败的真实回退）；风险由规则引擎真实扫描。
-- **当前数值**：G02 进度 **37.5%**、阶段「开发」、`assessment_mode=llm`、工期 2026-10-03 起 45 天（应达 62.2%，健康度 yellow）；markers：api/model=true，test/deploy/design=false；风险 1 条 `test_missing`（medium, open）。
-- **账号**：`stu201`（G02 组长，口令见 `api/app/seeds/seed.py` 开发演示账号；组员 stu202/stu203）、`teacher001`、`ta001`、`admin`（首登强制改密，勿改）。
-- **真实性证据**：归档 sha256 与 DB/上传源一致；项目自身 `analyze_zip` 重算 features 与 DB 完全一致；上传 ZIP 与 GitHub 下载包 127/127 文件逐字节相同；Qwen3-8B 实时可用、两次快照 LLM 文本不同；独立复核 144 项 0 失败；G01 原数据与 9 个账号密码未变。完整记录见 [docs/22](docs/22-演示数据与G02接管说明.md)。
-- **限制**：规划为任务书回退提取（非 AI 生成）；仓库测试目录仅空占位、无 LICENSE；Git 刷新需代理/网络；演示材料（源码 ZIP、复核证据）在本机 `demo-data/`，未入库。
+- 基准：从远端 main 的 cc51268 建立独立分支 fix/pilot-audit-round-one，实现提交 84608bd、[Draft PR #58](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/58)。接手时 [PR #57](https://github.com/muzy7810/ZhiDao-TA-agent-subsystem/pull/57) 未合并，完整读取并移植其交接。未合并或推送 main，未部署，未动演示库、归档、配置或账号。详细问题台账、五角色预期/实际/恢复及 A–G 结论见 [第一轮试运行审计](docs/23-第一轮试运行审计.md)；开工仍只需读本文件。
+- 对话与 FAQ：先读历史后构建模型输入，当前问题只出现一次；流中为预览；完成后一次保存整轮才发送 done，失败仅 error，前端清理并保留草稿。FAQ 优先，无手选时默认一个角色；主动选 2–4 个才会诊；纯应答词直接澄清不调用模型。候选问句只给本组所带助教，旧无归属候选隔离，标准问法须手工填写并确认才能公开。历史会话仍按组共享。发送成功但终帧未到的网络窗口仍需从历史核对，未实现幂等。
+- 规划与进度：显式 Markdown 周标题和列表可规则回退；ZIP 上传后若评估失败，可刷新同一归档；风险标记从指定快照读取，ZIP 活动与 Git 分开。Git 仅接受公开 GitHub HTTPS，无重定向/子模块/本机文件；既有非 GitHub 地址不被改写，需要重新绑定或用 ZIP。任务书与源码明确错配时不写进度分或工期偏差，学生与教师看到待核对；未知、部分匹配和其他静态估计也不能充作完成或成绩。
+- 已核验：隔离浏览器覆盖管理员改密、教师编组和分派、组长任务书与审批/源码、助教授权页、组员申请和提醒；375/768/1440，另有移动端断流、停止、重试、手选会诊和重开历史。后端活跃接口契约 60/60，生产防护回归 45 项，前端单测 7、构建和浏览器 2 条。本轮受限克隆器确实读取公开样本；独立合成 Qwen 复测仅支持案例结论。反向审查检验了数据库提交失败、跨组候选、归档中断和模型错配高分不能进入看板。
+- 不放行真实课堂：先完成第 8 节 P1；本机 Docker Linux 引擎未连接，PG/容器验证以草稿 PR CI 为准；不把历史实测、模拟模型或构建通过当成真实部署。只有新的授权才可接入真实学生数据、付费或部署。

@@ -23,6 +23,7 @@ from sqlalchemy import inspect  # noqa: E402
 
 import app.api.progress as progress_module  # noqa: E402
 import app.services.llm_gateway as gateway  # noqa: E402
+import app.services.progress.analyzer as analyzer  # noqa: E402
 from alembic import command  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.database import SessionLocal, engine  # noqa: E402
@@ -53,8 +54,8 @@ with SessionLocal() as db:
 client = TestClient(app)
 
 
-def login(name):
-    response = client.post("/api/v1/auth/login", json={"username": name, "password": "Stu@1234"})
+def login(name, password="Stu@1234"):
+    response = client.post("/api/v1/auth/login", json={"username": name, "password": password})
     assert response.status_code == 200
     return {"Authorization": "Bearer " + response.json()["access_token"]}
 
@@ -152,14 +153,27 @@ async def bad(*args, **kwargs):
 progress_module.chat_once = bad
 fallback = client.post("/api/v1/progress/1/refresh", headers=h).json()
 check("非有限模型分降级", fallback["progress_pct"] == 45 and fallback["metrics"]["warning"])
+async def mismatch(*args, **kwargs):
+    return json.dumps({"stage": "开发", "progress": 80, "alignment": "mismatch",
+                       "reason": "与任务书核心目标无关", "next_steps": ["不应进入计划"]}), None
+
+
+progress_module.chat_once = mismatch
+pending = client.post("/api/v1/progress/1/refresh", headers=h).json()
+check("源码不匹配时拒绝融合高分，保留原证据", pending["progress_pct"] is None and
+      pending["metrics"]["assessment_mode"] == "review" and pending["metrics"]["model"]["progress"] == 80 and
+      pending["metrics"]["schedule"]["gap_pct"] is None and pending["metrics"]["next_steps"][0]["source"] == "证据核对")
+dashboard = client.get("/api/v1/dashboard/teams", headers=login("teacher001", "Teacher@123")).json()
+entry = next(team for team in dashboard if team["id"] == 1)
+check("教师看板标记待核对，不当作无快照或低分", entry["health"] == "review" and entry["progress_pct"] is None)
 progress_module.chat_once = original
 client.put("/api/v1/progress/1/schedule", headers=h, json={"start_date": "2026-10-01", "total_days": 60})
 history = client.get("/api/v1/progress/1", headers=h).json()
 check("工期修改不改历史", history["history"][-1]["metrics"]["schedule"]["total_days"] == 30 and history["schedule"]["total_days"] == 60)
-check("current历史契约", history["current"]["id"] == history["history"][0]["id"] and len(history["history"]) == 4)
+check("current历史契约", history["current"]["id"] == history["history"][0]["id"] and len(history["history"]) == 5 and history["current"]["progress_pct"] is None)
 check("快照含trigger", history["current"]["trigger"] == "manual")
 
-# ---- Git 实时感知路径（file:// 本地仓库，无需网络）----
+# ---- 公开地址走真实 API 校验；测试只替换出网传输，实际执行 Git 静态扫描 ----
 def git(*args):
     subprocess.run(["git", *args], check=True, capture_output=True)
 
@@ -176,9 +190,23 @@ git("-C", str(demo_repo), "config", "user.name", "tester")
 git("-C", str(demo_repo), "add", ".")
 git("-C", str(demo_repo), "commit", "-m", "feat: 初版API骨架")
 git("-C", str(demo_repo), "commit", "--allow-empty", "-m", "chore: 保持活跃")
+public_url = "https://github.com/fixture/zhidao"
+for label, invalid in [
+    ("本地文件", demo_repo.as_uri()),
+    ("非 HTTPS", "http://github.com/fixture/zhidao"),
+    ("非 GitHub 主机", "https://example.test/fixture/zhidao"),
+    ("带参数", public_url + "?ref=main"),
+]:
+    check(label + "拒绝绑定", client.post("/api/v1/progress/1/repo", headers=h,
+          json={"repo_url": invalid}).status_code == 400)
+real_clone = analyzer._clone
+def fixture_clone(url, path):
+    assert url == public_url
+    return real_clone(demo_repo.as_uri(), path, fixture=True)
+analyzer._clone = fixture_clone
 check("非法协议拒绝绑定", client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": "ext::ssh::evil"}).status_code == 400)
-check("绑定仓库", client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": demo_repo.as_uri()}).status_code == 200)
-check("进度页回显绑定", client.get("/api/v1/progress/1", headers=h).json()["repo_url"] == demo_repo.as_uri())
+check("绑定仓库", client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": public_url}).status_code == 200)
+check("进度页回显绑定", client.get("/api/v1/progress/1", headers=h).json()["repo_url"] == public_url)
 git_resp = client.post("/api/v1/progress/1/refresh", headers=member, json={"source": "git"})
 check("组员Git刷新成功", git_resp.status_code == 200)
 git_snap = git_resp.json()
@@ -187,13 +215,33 @@ check("Git快照来源标记", git_snap["metrics"]["source"] == "git" and git_sn
 check("Git快照结构证据", any("api/main.py" in c["paths"] for c in git_snap["metrics"]["rule"]["checks"]))
 check("Git部署标记与ZIP同构", git_snap["metrics"]["markers"]["deploy"] is True and
       any(c["label"] == "部署配置" and c["found"] for c in git_snap["metrics"]["rule"]["checks"]))
-check("Git证据留痕", git_snap["metrics"]["evidence"]["repo_url"] == demo_repo.as_uri() and git_snap["metrics"]["evidence"]["archive"] is None)
+check("Git证据留痕", git_snap["metrics"]["evidence"]["repo_url"] == public_url and git_snap["metrics"]["evidence"]["archive"] is None)
 check("未绑定Git刷新400", client.post("/api/v1/progress/2/refresh", headers=login("stu201"), json={"source": "git"}).status_code == 400)
 check("解绑", client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": ""}).status_code == 200)
 check("解绑后Git刷新400", client.post("/api/v1/progress/1/refresh", headers=h, json={"source": "git"}).status_code == 400)
-client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": demo_repo.as_uri()})
+client.post("/api/v1/progress/1/repo", headers=h, json={"repo_url": public_url})
 check("ZIP路径不受影响", client.post("/api/v1/progress/1/refresh", headers=h).status_code == 200 and
       client.get("/api/v1/progress/1", headers=h).json()["current"]["metrics"]["source"] == "zip")
+
+before_limit = client.get("/api/v1/progress/1", headers=h).json()["current"]["id"]
+old_limit, analyzer.MAX_BLOB_BYTES = analyzer.MAX_BLOB_BYTES, 1
+try:
+    over_budget = client.post("/api/v1/progress/1/refresh", headers=h, json={"source": "git"})
+    check("Git 文件超预算拒绝且不保存快照", over_budget.status_code == 400 and
+          client.get("/api/v1/progress/1", headers=h).json()["current"]["id"] == before_limit)
+finally:
+    analyzer.MAX_BLOB_BYTES = old_limit
+analyzer._clone = real_clone
+# 同样保护旧绑定；刷新必须拒绝并且不产生快照。
+from app.models import Team  # noqa: E402
+
+with SessionLocal() as db:
+    db.get(Team, 1).repo_url = demo_repo.as_uri()
+    db.commit()
+previous = client.get("/api/v1/progress/1", headers=h).json()["current"]["id"]
+check("遗留地址刷新失败且不保存", client.post("/api/v1/progress/1/refresh", headers=h,
+      json={"source": "git"}).status_code == 400
+      and client.get("/api/v1/progress/1", headers=h).json()["current"]["id"] == previous)
 
 for day, expected, state in [(1, 10, "领先"), (5, 50, "基本同步"), (10, 100, "滞后"), (11, 100, "已逾期")]:
     outcome = schedule_status(date(2026, 1, 1), 10, datetime(2026, 1, day, tzinfo=timezone.utc), 50)

@@ -107,7 +107,9 @@ async def analyze_and_snapshot(db, team, trigger="manual", source="zip", *, chat
         "markers": features["markers"], "diagnostics": features.get("diagnostics", []),
         "source_files": features["source_files"], "total_source_lines": features["total_source_lines"],
         "schedule": result["schedule"], "rule": result["rule"], "model": result["model"],
-        "assessment_mode": "llm" if result["model"] else "rule_fallback", "warning": result["warning"],
+        "assessment_mode": ("review" if result["alignment"] == "mismatch" else
+                            "llm" if result["model"] else "rule_fallback"),
+        "evidence_alignment": result["alignment"], "warning": result["warning"],
         "next_steps": result["next_steps"], "algorithm_version": "git-evidence-v1" if source == "git" else "zip-evidence-v3",
         "source": source,
         "evidence": {"archive": archive_out(archive) if archive else None,
