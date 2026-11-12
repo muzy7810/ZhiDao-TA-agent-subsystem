@@ -1,14 +1,15 @@
 import logging
 from contextlib import aclosing
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_student_team
 from app.database import get_db
-from app.models import AgentPersona, ChatSession, User
+from app.models import AgentPersona, ChatSession, ChatTurnReceipt, User
 from app.schemas.chat import ChatIn
 from app.services.agent_runtime import (
     FRIENDLY_LLM_ERROR,
@@ -59,6 +60,17 @@ def _replay(db, key):
     if saved.fingerprint != key.fingerprint:
         raise ChatRejected("这次发送的内容已变更，请作为新问题发送")
     return sse_event("done", {"session_id": saved.session_id, "replayed": True})
+
+
+@router.get("/chat/receipts/{request_key}")
+def chat_receipt(request_key: UUID, response: Response, user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    team = get_student_team(db, user)
+    saved = db.get(ChatTurnReceipt, (user.id, team.id, str(request_key)))
+    if saved is None:
+        raise HTTPException(404, "暂未找到已保存的回复", headers={"Cache-Control": "no-store"})
+    response.headers["Cache-Control"] = "no-store"
+    return {"session_id": saved.session_id}
 
 
 @router.post("/chat")

@@ -29,7 +29,7 @@ test('a refreshed tab reconciles a saved turn without sending another request', 
   })).json()
   console.log('AUDIT_CHAT', JSON.stringify({ sends, savedMessages: history.length, questionMatches: history[0].content === question }))
   expect(history.map(row => row.sender)).toEqual(['user', 'agent'])
-  await expect(page.getByText(question, { exact: true })).toBeVisible()
+  await expect(page.getByText(question, { exact: true }).filter({ visible: true })).toBeVisible()
   await expect(page.getByText('已找回保存的回复')).toBeVisible()
   expect(sends).toBe(1)
 })

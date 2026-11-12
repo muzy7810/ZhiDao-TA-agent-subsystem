@@ -241,6 +241,10 @@
       <div class="input-bar">
         <el-alert v-if="turnError" :title="turnError" type="warning"
           :closable="false" role="alert" />
+        <p v-if="receiptStatus" role="status" class="input-hint">{{ receiptStatus }}</p>
+        <el-button v-if="unconfirmedReceipt && !sending" :loading="checkingReceipt" @click="recoverReceipt()">
+          查看上一条发送结果
+        </el-button>
         <label class="field-label" for="chat-message">你的问题</label>
         <div v-if="consultPicked.length" class="consult-tags">
           <el-tag
@@ -271,7 +275,7 @@
           type="primary"
           class="send-btn"
           :loading="sending"
-          :disabled="!input.trim() || msgLoading || !team"
+          :disabled="!input.trim() || msgLoading || checkingReceipt || !team"
           @click="send"
         >
           {{ retryMatches ? "恢复或重试" : consultPicked.length > 1 ? "发起会诊" : "发送" }}
@@ -295,12 +299,14 @@ import hljs from "highlight.js/lib/common";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRoute } from "vue-router";
 import { api, detail } from "../api";
+import { useAuthStore } from "../stores/auth";
 import { streamChat } from "../api/chat";
 
 const sessionPanel = ref(false),
   rolesExpanded = ref(false),
   loadError = ref("");
 onUnmounted(() => {
+  mounted = false;
   clearTimeout(searchTimer);
   const pending = activeTurn;
   activeTurn = null;
@@ -314,6 +320,11 @@ const messages = ref([]);
 const input = ref("");
 const inputBox = ref(null);
 const retryTurn = ref(null);
+const auth = useAuthStore();
+const receiptStatus = ref("");
+const checkingReceipt = ref(false);
+const unconfirmedReceipt = ref(null);
+let mounted = true;
 const route = useRoute();
 const sending = ref(false);
 const msgBox = ref(null);
@@ -418,6 +429,8 @@ async function loadData() {
     ]);
     personas.value = personaRes.data;
     sessions.value = sessionRes.data;
+    unconfirmedReceipt.value = readStoredReceipt();
+    if (unconfirmedReceipt.value) await recoverReceipt();
   } catch (e) {
     loadError.value = detail(e, "数据加载失败，请重试");
   } finally {
@@ -431,7 +444,8 @@ function onSearch() {
 }
 
 function newChat() {
-  if (sending.value) return;
+  if (sending.value || checkingReceipt.value) return;
+  receiptStatus.value = "";
   sessionPanel.value = false;
   currentSessionId.value = null;
   dispatchNotice.value = "";
@@ -442,7 +456,8 @@ function newChat() {
 }
 
 async function openSession(id) {
-  if (sending.value) return;
+  if (sending.value || checkingReceipt.value) return;
+  receiptStatus.value = "";
   sessionPanel.value = false;
   msgLoading.value = true;
   try {
@@ -515,14 +530,62 @@ function newRequestKey() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
+function receiptStorageKey() {
+  return `zhidao:chat-receipt:${auth.user?.id}:${team.value?.id}`;
+}
+
+function readStoredReceipt() {
+  try { return sessionStorage.getItem(receiptStorageKey()); } catch { return null; }
+}
+
+function rememberReceipt(key) {
+  unconfirmedReceipt.value = key;
+  try { sessionStorage.setItem(receiptStorageKey(), key); } catch { /* use the current page only */ }
+}
+
+function clearReceipt(key) {
+  if (unconfirmedReceipt.value === key) unconfirmedReceipt.value = null;
+  try {
+    if (readStoredReceipt() === key) sessionStorage.removeItem(receiptStorageKey());
+  } catch { /* storage disabled */ }
+}
+
+async function recoverReceipt() {
+  const key = unconfirmedReceipt.value;
+  if (!key || checkingReceipt.value || sending.value) return;
+  checkingReceipt.value = true;
+  try {
+    const { data: receipt } = await api.getChatReceipt(key);
+    const { data } = await api.getMessages(receipt.session_id);
+    if (!mounted || unconfirmedReceipt.value !== key) return;
+    currentSessionId.value = receipt.session_id;
+    messages.value = data.map(messageRow);
+    retryTurn.value = null;
+    consultPicked.value = [];
+    turnError.value = "";
+    receiptStatus.value = "已找回保存的回复";
+    clearReceipt(key);
+    scrollBottom();
+  } catch (e) {
+    if (!mounted) return;
+    receiptStatus.value = e.response?.status === 404
+      ? "还没有查到上一条回复。它可能仍在处理；请稍后再查，系统没有自动重发。"
+      : "暂时无法核对上一条回复。请在连接恢复后再查。";
+  } finally {
+    checkingReceipt.value = false;
+  }
+}
+
 async function send() {
   const text = input.value.trim();
-  if (!text || sending.value || msgLoading.value || !team.value) return;
+  if (!text || sending.value || checkingReceipt.value || msgLoading.value || !team.value) return;
   const payload = activePayload.value;
   const consultRoles = payload.consult_roles;
   const signature = JSON.stringify(payload);
   const requestKey = retryMatches.value ? retryTurn.value.key : newRequestKey();
   retryTurn.value = { key: requestKey, signature };
+  rememberReceipt(requestKey);
+  receiptStatus.value = "";
   const controller = new AbortController();
   const base = messages.value.slice();
   const timeout = setTimeout(() => controller.abort(), 330000);
@@ -600,6 +663,7 @@ async function send() {
           return;
         }
         currentSessionId.value = result.session_id;
+        clearReceipt(requestKey);
         retryTurn.value = null;
         if (cur) cur.streaming = false;
         sending.value = false;
@@ -628,6 +692,7 @@ async function send() {
       consultPicked.value = [];
       retryTurn.value = null;
       turnError.value = "";
+      clearReceipt(requestKey);
       ElMessage.success("已找回保存的回复");
       scrollBottom();
     } catch {

@@ -197,6 +197,8 @@ const loadError = ref(""),
   gitOpen = ref(false),
   repoUrl = ref("");
 
+let pendingAssessment = null;
+
 const busy = computed(() => Boolean(activity.value));
 const repoChanged = computed(() => repoUrl.value.trim() !== (data.value?.repo_url || ""));
 const isLatest = computed(() => current.value?.id === data.value?.current?.id);
@@ -232,7 +234,7 @@ async function showSnapshot(snapshot) {
   resultHeading.value?.focus();
 }
 
-async function load() {
+async function load(requestKey) {
   loading.value = true;
   loadError.value = "";
   try {
@@ -242,7 +244,7 @@ async function load() {
       return true;
     }
     const [p, books, plan] = await Promise.all([
-      getProgress(team.value.id), api.listTaskBooks(), api.getPlan(),
+      getProgress(team.value.id, 30, typeof requestKey === "string" ? requestKey : undefined), api.listTaskBooks(), api.getPlan(),
     ]);
     data.value = { ...p.data, taskbookId: books.data.items[0]?.id, plan: plan.data.current };
     repoUrl.value = p.data.repo_url || "";
@@ -272,15 +274,17 @@ function selectFile(event) {
 }
 
 async function checkResult() {
-  const previous = data.value?.current?.id;
-  if (await load()) {
+  if (await load(pendingAssessment?.key)) {
     error.value = "";
     needsCheck.value = false;
-    if (data.value?.current?.id !== previous && data.value?.current) {
-      outcome.value = "已读取到新的评估记录，请核对使用的源码版本。";
+    const saved = data.value?.requested_snapshot;
+    if (saved) {
+      pendingAssessment = null;
+      outcome.value = "已读取到新的评估记录 #" + saved.id + "，请核对使用的源码版本。";
       evaluated.value = true;
+      await showSnapshot(saved);
     } else {
-      outcome.value = "暂未发现新记录。若上一轮稍后才结束，结果仍可能出现；请先核对再重试。";
+      outcome.value = "还未找到本次评估。你可以用同一请求重试，无需重新上传。";
     }
   }
 }
@@ -291,9 +295,13 @@ async function assess(source) {
     : "源码已保存，正在核对项目资料和代码结构。无需重复上传…";
   const requestedArchive = source === "zip" ? data.value.archive?.id : null;
   const requestedRepo = source === "git" ? data.value.repo_url : null;
-  const { data: result } = await refreshProgress(team.value.id, source);
+  if (pendingAssessment?.source !== source) {
+    pendingAssessment = { source, key: crypto.randomUUID() };
+  }
+  const { data: result } = await refreshProgress(team.value.id, source, pendingAssessment.key);
   activity.value = "评估已保存，正在读取最新结果…";
   if (await load()) {
+    pendingAssessment = null;
     const usedEvidence = result.metrics?.evidence;
     const changed = (requestedArchive && usedEvidence?.archive?.id !== requestedArchive)
       || (requestedRepo && usedEvidence?.repo_url !== requestedRepo);
@@ -313,10 +321,11 @@ async function assess(source) {
 }
 
 function assessmentError(e, source) {
-  if (!e.response || [502, 504].includes(e.response.status)) {
+  if (!e.response || [500, 502, 504].includes(e.response.status)) {
     needsCheck.value = true;
     error.value = "连接中断，暂时无法确认评估是否保存。请先查看最新结果，再决定是否重试。";
   } else {
+    if (e.response.status < 500 && e.response.status !== 409) pendingAssessment = null;
     const recovery = source === "git" ? "请检查仓库是否公开后再刷新。"
       : "源码已保存，请点击「重新评估已上传源码」，无需再次上传。";
     error.value = recovery + " " + detail(e, "暂时无法评估。");
@@ -372,6 +381,7 @@ async function upload() {
     form.append("file", file.value);
     const { data: archive } = await uploadArchive(team.value.id, form);
     uploaded = true;
+    pendingAssessment = null;
     data.value = { ...data.value, archive };
     file.value = null;
     if (fileInput.value) fileInput.value.value = "";

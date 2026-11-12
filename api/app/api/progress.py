@@ -25,7 +25,12 @@ from app.schemas.progress import RefreshIn, RepoIn, ScheduleIn
 from app.services.llm_gateway import chat_once
 from app.services.progress.analyzer import validate_repo_url
 from app.services.progress.evaluation import schedule_status
-from app.services.progress.job import analyze_and_snapshot, archive_out
+from app.services.progress.job import (
+    AssessmentConflict,
+    analyze_and_snapshot,
+    archive_out,
+    find_requested_snapshot,
+)
 from app.services.progress.source import MAX_UPLOAD, analyze_zip
 
 progress_router = APIRouter(prefix="/progress", tags=["progress"], route_class=ProgressRoute)
@@ -148,10 +153,15 @@ def upload_archive(team_id: int, file: UploadFile = File(...), user: User = Depe
 async def refresh_progress(team_id: int, body: RefreshIn | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
     source = body.source if body else "zip"
+    request_key = str(body.request_key) if body and body.request_key else None
     try:
         snapshot = await anyio.to_thread.run_sync(
-            lambda: asyncio.run(analyze_and_snapshot(db, team, source=source, chat=chat_once)))
+            lambda: asyncio.run(analyze_and_snapshot(db, team, source=source, chat=chat_once,
+                                                     request_user_id=user.id, request_key=request_key)))
         return _snapshot_out(snapshot)
+    except AssessmentConflict as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         db.rollback()
         raise HTTPException(400, str(exc))
@@ -161,12 +171,15 @@ async def refresh_progress(team_id: int, body: RefreshIn | None = None, user: Us
 
 
 @progress_router.get("/{team_id}")
-def get_progress(team_id: int, limit: int = 30, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_progress(team_id: int, limit: int = 30, request_key: uuid.UUID | None = None,
+                 user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
     history = db.query(ProgressSnapshot).filter(ProgressSnapshot.team_id == team.id).order_by(ProgressSnapshot.id.desc()).limit(max(1, min(limit, 100))).all()
     archive = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
     member = db.query(TeamMember).filter(TeamMember.team_id == team.id, TeamMember.student_id == user.id).first()
+    receipt = find_requested_snapshot(db, team.id, user.id, str(request_key)) if request_key else None
     return {"current": _snapshot_out(history[0]) if history else None,
+            "requested_snapshot": _snapshot_out(receipt) if receipt else None,
             "history": [_snapshot_out(s) for s in history], "archive": archive_out(archive) if archive else None,
             "repo_url": team.repo_url,
             "schedule": schedule_status(team.project_start_date, team.project_total_days, datetime.now(timezone.utc)),

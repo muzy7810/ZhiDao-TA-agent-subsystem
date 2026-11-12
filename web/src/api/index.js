@@ -30,6 +30,7 @@ export const api = {
   login: (data) => http.post('/auth/login', data),
   changePassword: (data) => http.post('/auth/change-password', data),
   getMyTeam: () => http.get('/teams/my'),
+  getChatReceipt: (key) => http.get(`/agent/chat/receipts/${key}`),
   getPersonas: () => http.get('/personas'),
   listSessions: (includeArchived = true, keyword = '') =>
     http.get('/sessions', {

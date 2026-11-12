@@ -31,7 +31,7 @@ def signals(snapshot, archive=None, now=None, *, activity_archive=None):
             output.append(("no_activity", "medium", f"源码版本#{active_upload.id}已至少3天未更新；仅表示上传活动，无法判断本地开发是否停止。",
                            "请上传当前源码或向助教说明进展，不要用重复评估代替源码更新。"))
     elif commits == 0 and utc(now) - utc(snapshot.snapshot_at) >= timedelta(days=3):
-        output.append(("no_activity", "medium", "旧Git快照记录近7天零提交且快照已至少3天未更新，当前活动需核实。",
+        output.append(("no_activity", "medium", f"旧Git快照#{snapshot.id}记录近7天零提交且快照已至少3天未更新，当前活动需核实。",
                        "请更新源码或说明当前进展。"))
     markers = metrics.get("markers", metrics.get("features", {}).get("markers", {}))
     if archive is not None:
@@ -41,7 +41,12 @@ def signals(snapshot, archive=None, now=None, *, activity_archive=None):
     else:
         active = git_source and (metrics.get("source_files") or 0) > 0
     if active and not evidence.get("tree_truncated") and markers.get("test") is False:
-        output.append(("test_missing", "medium", f"快照#{snapshot.id}的完整结构扫描未发现测试文件；不表示实际测试一定不存在。",
+        origin = f"快照#{snapshot.id}"
+        if archive is not None:
+            origin = f"源码版本#{archive.id}"
+        elif evidence.get("git_tree") and evidence.get("repo_url"):
+            origin = f"Git 仓库 {evidence['repo_url']} 的目录版本 {evidence['git_tree']}"
+        output.append(("test_missing", "medium", f"{origin}的完整结构扫描未发现测试文件；不表示实际测试一定不存在。",
                        "补充核心链路测试及执行记录；如测试在其他仓库，请向助教提供证据。"))
     return output
 
@@ -63,7 +68,10 @@ def scan_risks(db, teams=None, now=None):
                 archive = archives.filter_by(id=evidence_archive).first()
             latest_upload = archives.order_by(SourceArchive.id.desc()).first()
         for kind, level, description, suggestion in signals(snapshot, archive, now, activity_archive=latest_upload):
-            if db.query(RiskRecord.id).filter_by(team_id=team.id, risk_type=kind, status="open").first():
+            # A staff disposition applies to this evidence. A new snapshot (or upload
+            # for inactivity) can surface a new signal, but rescanning the same cannot.
+            existing = db.query(RiskRecord.id).filter_by(team_id=team.id, risk_type=kind)
+            if existing.filter((RiskRecord.status == "open") | (RiskRecord.description == description)).first():
                 skipped += 1
                 continue
             try:

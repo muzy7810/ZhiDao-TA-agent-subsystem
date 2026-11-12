@@ -113,7 +113,11 @@ entry = next(row for row in c.get("/api/v1/dashboard/teams", headers=headers["ta
 check("关闭风险不再计入工作台待办", entry["open_risk_count"] == 1 and entry["high_risk_count"] == 0)
 with SessionLocal() as db:
     check("处置审计一次", db.query(OperationLog).filter_by(action="risk_handle").count() == 1)
-check("持续风险可重新提醒", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 1)
+check("相同证据不重开已处置线索", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 0)
+with SessionLocal() as db:
+    db.add(ProgressSnapshot(team_id=1, progress_pct=8, snapshot_at=now.replace(tzinfo=None), metrics={}))
+    db.commit()
+check("新的低进度快照可触发线索", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 1)
 
 # 调度真实公共入口、无模型降级及同日幂等。
 

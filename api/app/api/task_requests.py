@@ -81,10 +81,11 @@ def review(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from app.api.plans import _current_plan, _leader_only
+    from app.api.plans import _current_plan, _leader_only, _lock_plan_team
 
     team = get_student_team(db, user)
     _leader_only(db, user)
+    _lock_plan_team(db, team.id)
     r = db.query(TaskRequest).filter_by(id=request_id, team_id=team.id).first()
     if r is None:
         raise HTTPException(404, "申请不存在")
@@ -131,12 +132,16 @@ def review(
             db.add(PlanTask(plan_id=plan.id, **values))
         else:
             tasks = []
+            current = _current_plan(db, team.id)
             for before in payload["tasks"]:
                 t = db.query(PlanTask).filter_by(id=before["id"]).with_for_update().first()
                 p = db.get(ResearchPlan, t.plan_id) if t else None
                 if not t or not p or p.team_id != team.id or snapshot(t) != before:
                     db.rollback()
                     raise HTTPException(409, "任务已修改或删除，请驳回后重新申请")
+                if current is None or t.plan_id != current.id:
+                    db.rollback()
+                    raise HTTPException(409, "规划版本已变化，请驳回后重新申请")
                 tasks.append(t)
             for t in tasks:
                 db.delete(t)
@@ -162,12 +167,16 @@ class Bulk(BaseModel):
 
 @router.post("/tasks/bulk")
 def bulk(body: Bulk, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    from app.api.plans import _member, _team_task_or_404
+    from app.api.plans import _current_plan, _lock_plan_team, _member, _team_task_or_404
 
     team = get_student_team(db, user)
-    tasks = [_team_task_or_404(db, team.id, i) for i in dict.fromkeys(body.task_ids)]
+    _lock_plan_team(db, team.id)
+    tasks = [_team_task_or_404(db, team.id, i, current_only=False) for i in dict.fromkeys(body.task_ids)]
     if len({t.plan_id for t in tasks}) != 1:
         raise HTTPException(400, "批量操作只能针对同一规划版本")
+    current = _current_plan(db, team.id)
+    if current is None or tasks[0].plan_id != current.id:
+        raise HTTPException(409, "历史规划只读，请刷新后操作当前规划")
     if body.action == "delete" and not _member(db, user).is_leader:
         return propose(db, user, team, "delete", {"tasks": [snapshot(t) for t in tasks]})
     if body.action == "edit":
