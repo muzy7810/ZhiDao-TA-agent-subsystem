@@ -93,6 +93,13 @@ check("助教只扫所带组", c.post("/api/v1/risks/scan", headers=headers["ta"
 check("重复扫描去重", c.post("/api/v1/risks/scan", headers=headers["ta"]).json() == {"created": 0, "skipped": 2})
 check("教师扫描其他组", c.post("/api/v1/risks/scan", headers=headers["teacher"]).json()["created"] == 1)
 check("助教列表按组隔离", c.get("/api/v1/risks", headers=headers["ta"]).json()["total"] == 2)
+risks = c.get("/api/v1/risks", headers=headers["ta"]).json()["items"]
+check("风险列表高优线索先于一般线索", [row["level"] for row in risks] == ["high", "medium"])
+ta_teams = {row["id"]: row for row in c.get("/api/v1/dashboard/teams", headers=headers["ta"]).json()}
+teacher_teams = {row["id"]: row for row in c.get("/api/v1/dashboard/teams", headers=headers["teacher"]).json()}
+check("看板风险计数遵守所带组与教师范围",
+      foreign_id not in ta_teams and teacher_teams[foreign_id]["high_risk_count"] == 1 and
+      ta_teams[1]["open_risk_count"] == 2 and ta_teams[1]["high_risk_count"] == 1)
 check("跨组筛选404", c.get(f"/api/v1/risks?team_id={foreign_id}", headers=headers["ta"]).status_code == 404)
 check("无效状态422", c.get("/api/v1/risks?status=bad", headers=headers["ta"]).status_code == 422)
 with SessionLocal() as db:
@@ -102,6 +109,8 @@ check("跨组处置404", c.patch(f"/api/v1/risks/{foreign_risk}", headers=header
 check("风险处置", c.patch(f"/api/v1/risks/{risk}", headers=headers["ta"], json={"status": "resolved"}).status_code == 200)
 check("处置幂等", c.patch(f"/api/v1/risks/{risk}", headers=headers["ta"], json={"status": "resolved"}).status_code == 200)
 check("禁止覆盖已处置", c.patch(f"/api/v1/risks/{risk}", headers=headers["ta"], json={"status": "ignored"}).status_code == 409)
+entry = next(row for row in c.get("/api/v1/dashboard/teams", headers=headers["ta"]).json() if row["id"] == 1)
+check("关闭风险不再计入工作台待办", entry["open_risk_count"] == 1 and entry["high_risk_count"] == 0)
 with SessionLocal() as db:
     check("处置审计一次", db.query(OperationLog).filter_by(action="risk_handle").count() == 1)
 check("持续风险可重新提醒", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 1)
@@ -163,6 +172,12 @@ check("学生未读数量",c.get("/api/v1/notifications/unread-count",headers=he
 check("同组各自收到一条",c.get("/api/v1/notifications",headers=headers["member"]).json()["total"]==1)
 check("他组无消息",c.get("/api/v1/notifications",headers=headers["other"]).json()["total"]==0)
 check("学生不暴露收件人信息","recipients" not in c.get("/api/v1/notifications",headers=headers["student"]).json()["items"][0])
+my_notice = c.get(f"/api/v1/notifications?notification_id={notification_id}", headers=headers["student"]).json()["items"][0]
+check("本组提醒显示课题组且不暴露收件信息",
+      my_notice["current_team"] and my_notice["team_no"] == "G01" and my_notice["team_name"] and
+      "recipients" not in my_notice and "read_count" not in my_notice)
+check("提醒记录编号不绕过收件范围",
+      c.get(f"/api/v1/notifications?notification_id={notification_id}", headers=headers["other"]).json()["total"] == 0)
 check("他组不能标已读",c.patch(f"/api/v1/notifications/{notification_id}/read",headers=headers["other"]).status_code==404)
 r=c.patch(f"/api/v1/notifications/{notification_id}/read",headers=headers["student"])
 check("本人标已读",r.status_code==200)
@@ -171,6 +186,11 @@ check("本人未读清零",c.get("/api/v1/notifications/unread-count",headers=he
 check("不影响同组其他人的未读",c.get("/api/v1/notifications/unread-count",headers=headers["member"]).json()["unread_count"]==1)
 check("未读筛选",c.get("/api/v1/notifications?unread_only=true",headers=headers["student"]).json()["total"]==0)
 check("教师可看发送记录",c.get("/api/v1/notifications",headers=headers["teacher"]).json()["total"]==1)
+delivery = c.get(f"/api/v1/notifications?team_id=1&notification_id={notification_id}",
+                 headers=headers["ta"]).json()["items"][0]
+check("回执保留固定人数，只提供实时已读汇总",
+      delivery["id"] == notification_id and delivery["recipients"] == 3 and delivery["read_count"] == 1 and
+      delivery["team_no"] == "G01" and "current_team" not in delivery)
 check("管理员不读教学消息",c.get("/api/v1/notifications",headers=headers["admin"]).status_code==403)
 with SessionLocal() as db:
     check("消息正文不复制",db.query(Notification).count()==1 and db.query(NotificationRead).count()==3)
@@ -179,6 +199,15 @@ with SessionLocal() as db:
     db.commit()
     check("发送审计不含正文", "测试消息" not in str(db.query(OperationLog).filter_by(action="notification_send").one().detail))
 check("转组仍保留本人历史收件",c.get("/api/v1/notifications",headers=headers["student"]).json()["total"]==1)
+old_notice = c.get("/api/v1/notifications", headers=headers["student"]).json()["items"][0]
+check("转组后不返回原组当前资料或导航权限",
+      not old_notice["current_team"] and old_notice["team_no"] is None and old_notice["team_name"] is None)
+with SessionLocal() as db:
+    db.query(Team).filter_by(id=1).update({"ta_id": None})
+    db.commit()
+check("取消助教指派后原提醒回执亦不可访问",
+      c.get(f"/api/v1/notifications?notification_id={notification_id}", headers=headers["ta"]).json()["total"] == 0 and
+      c.get(f"/api/v1/notifications?team_id=1&notification_id={notification_id}", headers=headers["ta"]).status_code == 404)
 
 from app.api import admin as admin_api  # noqa: E402
 

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -67,11 +68,17 @@ def unread_count(user: User = Depends(require_roles("student")), db: Session = D
 
 @router.get("/notifications")
 def inbox(team_id: int | None = None, unread_only: bool = False, page: int = Query(1, ge=1),
+          notification_id: int | None = Query(None, ge=1),
           page_size: int = Query(20, ge=1, le=100), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    current_team_id = None
     if user.role == "student":
+        member = db.query(TeamMember.team_id).filter_by(student_id=user.id).order_by(TeamMember.id).first()
+        current_team_id = member.team_id if member else None
         query = db.query(Notification, NotificationRead).join(NotificationRead).filter(NotificationRead.user_id == user.id)
         if team_id is not None:
             query = query.filter(Notification.team_id == team_id)
+        if notification_id is not None:
+            query = query.filter(Notification.id == notification_id)
         if unread_only:
             query = query.filter(NotificationRead.read_at.is_(None))
         total = query.count()
@@ -83,17 +90,40 @@ def inbox(team_id: int | None = None, unread_only: bool = False, page: int = Que
         query = db.query(Notification).join(Team, Team.id == Notification.team_id)
         if team_id is not None:
             query = query.filter(Notification.team_id == team_id)
+        if notification_id is not None:
+            query = query.filter(Notification.id == notification_id)
         if user.role == "ta":
             query = query.filter(Team.ta_id == user.id)
         total = query.count()
         rows = [(n, None) for n in query.order_by(Notification.id.desc()).offset((page - 1) * page_size).limit(page_size).all()]
     else:
         raise HTTPException(403, "提醒功能面向学生、教师与助教")
-    return {"total": total, "items": [{"id": n.id, "team_id": n.team_id, "title": n.title, "content": n.content,
-        "sender_name": db.get(User, n.sender_id).real_name, "created_at": n.created_at.isoformat() + "Z",
-        "read_at": read.isoformat() + "Z" if read else None,
-        **({"recipients": db.query(NotificationRead).filter_by(notification_id=n.id).count()} if user.role != "student" else {})}
-        for n, read in rows]}
+    student = user.role == "student"
+    # Historical recipients retain their message, not current details of a former team.
+    visible_team_ids = {n.team_id for n, _ in rows if not student or n.team_id == current_team_id}
+    team_labels = {t.id: (t.team_no, t.name) for t in db.query(Team).filter(Team.id.in_(visible_team_ids))}
+    sender_ids = {n.sender_id for n, _ in rows}
+    sender_names = {u.id: u.real_name for u in db.query(User).filter(User.id.in_(sender_ids))}
+    counts = {}
+    if not student and rows:
+        counts = {
+            nid: (recipients, seen) for nid, recipients, seen in db.query(
+                NotificationRead.notification_id, func.count(NotificationRead.id), func.count(NotificationRead.read_at),
+            ).filter(NotificationRead.notification_id.in_([n.id for n, _ in rows]))
+            .group_by(NotificationRead.notification_id)
+        }
+    items = []
+    for n, read in rows:
+        team_no, team_name = team_labels.get(n.team_id, (None, None))
+        item = {"id": n.id, "team_id": n.team_id, "team_no": team_no, "team_name": team_name,
+                "title": n.title, "content": n.content, "sender_name": sender_names.get(n.sender_id),
+                "created_at": n.created_at.isoformat() + "Z", "read_at": read.isoformat() + "Z" if read else None}
+        if student:
+            item["current_team"] = n.team_id == current_team_id
+        else:
+            item["recipients"], item["read_count"] = counts.get(n.id, (0, 0))
+        items.append(item)
+    return {"total": total, "items": items}
 
 
 @router.patch("/notifications/{notification_id}/read")

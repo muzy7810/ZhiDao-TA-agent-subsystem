@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import io
+import json
 import os
 import sys
 import tempfile
@@ -43,6 +44,11 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
     async def model(request: Request):
         body = await request.json()
         if not body.get("stream"):
+            content = body["messages"][-1]["content"]
+            if "alignment" in body["messages"][0]["content"] and "隔离借阅项目" in content:
+                result = {"stage": "开发", "progress": 30, "alignment": "mismatch",
+                          "reason": "静态证据是健康检查函数，任务书要求借阅流程。", "next_steps": []}
+                return {"choices": [{"message": {"content": json.dumps(result, ensure_ascii=False)}}]}
             # Invalid semantic output exercises the application's explicit rule/taskbook fallback.
             return {"choices": [{"message": {"content": "{}"}}]}
         question = body["messages"][-1]["content"]

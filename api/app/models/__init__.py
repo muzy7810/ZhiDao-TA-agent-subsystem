@@ -1,3 +1,4 @@
+from app.models.chat_turn import ChatTurnReceipt  # noqa: F401
 from app.models.models import (  # noqa: F401
     AgentPersona,
     AgentPersonaHistory,

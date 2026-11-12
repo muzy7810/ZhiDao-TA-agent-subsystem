@@ -104,12 +104,12 @@
     <el-main class="main" role="region" aria-label="智能会话区"
       ><div class="chat-heading">
         <div>
-          <h1>智能会话</h1>
+          <h1>项目助教</h1>
           <p>
             {{
               team
                 ? team.team_no + " · " + team.name
-                : "与虚拟研发团队一起解决项目问题"
+                : "讨论项目中的问题，找出下一步行动"
             }}
           </p>
         </div>
@@ -117,27 +117,28 @@
           >会话历史</el-button
         >
       </div>
-      <!-- 9 角色快捷入口 -->
+      <!-- 角色选择为可选项，默认无需设置。 -->
       <div class="consult-toolbar">
         <el-tag effect="plain">{{
           consultPicked.length > 1
-            ? "多角色会诊"
+            ? "多角度建议"
             : consultPicked.length
-              ? "定向咨询"
-              : "自动分配"
+              ? "指定角色"
+              : "自动回答"
         }}</el-tag
         ><span class="consult-hint">{{
           consultPicked.length
             ? "已选 " + consultPicked.length + " / 4 个角色"
-            : "调度者会根据问题选择合适角色"
+            : "直接提问即可"
         }}</span
         ><el-button
           text
           :disabled="sending"
+          :aria-label="rolesExpanded ? '收起角色' : '选择专业角色'"
           :aria-expanded="rolesExpanded"
           aria-controls="role-choices"
           @click="rolesExpanded = !rolesExpanded"
-          >{{ rolesExpanded ? "收起角色" : "选择专业角色" }}</el-button
+          >{{ rolesExpanded ? "收起角色" : "高级设置" }}</el-button
         >
       </div>
       <div v-if="rolesExpanded" id="role-choices" class="persona-bar">
@@ -159,7 +160,7 @@
           >{{ p.role_name }}</el-button
         >
         <p class="consult-hint">
-          最多选择4个角色；选择多个时分段回答并由调度者汇总。
+          最多选 4 个。选择多个时会分别回答并汇总，等待时间可能更长。
         </p>
       </div>
 
@@ -201,14 +202,16 @@
           />
           <el-skeleton :rows="2" animated style="width: 55%" />
         </div>
-        <el-empty
-          v-else-if="!messages.length"
-          :description="
-            team
-              ? '向你的虚拟研发团队提问，调度者会自动路由到合适角色'
-              : '加入课题组后，在这里与虚拟研发团队讨论项目'
-          "
-        />
+        <section v-else-if="team && !messages.length" class="chat-starters" aria-label="提问示例">
+          <h2>今天想推进哪一步？</h2>
+          <p>可以带上你的目标、卡住的地方或已有证据。点一个示例，改成你自己的问题后再发送。</p>
+          <div class="starter-actions">
+            <el-button v-for="starter in visibleStarters" :key="starter.id" plain
+              :disabled="!!input.trim()" @click="chooseStarter(starter)">
+              {{ starter.label }}
+            </el-button>
+          </div>
+        </section>
         <div
           v-for="(m, i) in messages"
           :key="i"
@@ -218,9 +221,10 @@
           <div class="bubble" :class="m.sender">
             <div v-if="m.sender === 'agent'" class="route-tag">
               <el-tag size="small" :type="forcedType(m)">{{
-                m.role_name || roleLabel(m)
+                m.route_source === "faq" ? "常见问题"
+                  : rolesExpanded || m.route_source === "consult" ? roleLabel(m) : "AI 助教"
               }}</el-tag>
-              <span class="route-desc">{{ routeDesc(m) }}</span>
+              <span v-if="rolesExpanded || m.route_source === 'consult'" class="route-desc">{{ routeDesc(m) }}</span>
             </div>
             <div
               v-if="m.content"
@@ -253,11 +257,12 @@
           >
         </div>
         <el-input
+          ref="inputBox"
           id="chat-message"
           v-model="input"
           type="textarea"
           :autosize="{ minRows: 2, maxRows: 6 }"
-          placeholder="输入问题，Enter 发送 / Shift+Enter 换行"
+          placeholder="例如：我们想先验证这个功能，应该检查什么？"
           :disabled="sending || msgLoading || !team"
           maxlength="4000"
           @keydown.enter.exact="onComposeEnter"
@@ -269,12 +274,12 @@
           :disabled="!input.trim() || msgLoading || !team"
           @click="send"
         >
-          {{ consultPicked.length > 1 ? "发起会诊" : "发送" }}
+          {{ retryMatches ? "恢复或重试" : consultPicked.length > 1 ? "发起会诊" : "发送" }}
         </el-button>
         <el-button v-if="sending" @click="activeTurn?.abort()">停止等待</el-button>
         <p class="input-hint">
           对话由本组共享；较长问题的原文可能进入本组助教的 FAQ 候选，请勿输入个人隐私或密钥。
-          AI 建议需核实。Enter 发送，Shift+Enter 换行。
+          AI 不会运行或验收你的项目；建议需自己核实。Enter 发送，Shift+Enter 换行。
         </p>
       </div>
     </el-main>
@@ -287,7 +292,8 @@ import { ElMessage } from "element-plus";
 import { Search } from "@element-plus/icons-vue";
 import MarkdownIt from "markdown-it";
 import hljs from "highlight.js/lib/common";
-import { nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { useRoute } from "vue-router";
 import { api, detail } from "../api";
 import { streamChat } from "../api/chat";
 
@@ -306,6 +312,9 @@ const sessions = ref([]);
 const currentSessionId = ref(null);
 const messages = ref([]);
 const input = ref("");
+const inputBox = ref(null);
+const retryTurn = ref(null);
+const route = useRoute();
 const sending = ref(false);
 const msgBox = ref(null);
 const pageLoading = ref(false);
@@ -356,6 +365,38 @@ const fmtTime = (iso) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+const starters = [
+  { id: "planning", label: "把需求拆成任务", question: "我准备把任务书拆成团队任务。应该先明确哪些信息？请给我一个可以照着做的例子。" },
+  { id: "evidence", label: "准备进度证据", question: "我想给老师提交可核对的进度证据。怎么区分已有成果、还没验证的部分和下一步？" },
+  { id: "review", label: "提交前做自查", question: "我准备提交项目阶段成果。请给我三条可以实际操作的自查步骤，并说明要记录哪些结果。" },
+];
+const visibleStarters = computed(() => {
+  const requested = starters.find((s) => s.id === route.query.topic);
+  return requested ? [requested, ...starters.filter((s) => s !== requested)] : starters;
+});
+function chooseStarter(starter) {
+  if (input.value.trim()) return;
+  input.value = starter.question;
+  nextTick(() => inputBox.value?.focus());
+}
+const activePayload = computed(() => {
+  const selected = consultPicked.value.map((p) => p.role_code);
+  return {
+    session_id: currentSessionId.value,
+    message: input.value.trim(),
+    role_code: selected.length === 1 ? selected[0] : null,
+    consult_roles: selected.length > 1 ? selected : [],
+  };
+});
+const retryMatches = computed(() => retryTurn.value &&
+  retryTurn.value.signature === JSON.stringify(activePayload.value));
+const messageRow = (m) => ({
+  sender: m.sender === "user" ? "user" : "agent",
+  content: m.content,
+  role_code: m.agent_role,
+  role_name: m.role_name,
+  route_source: m.route_source,
+});
 const scrollBottom = () =>
   nextTick(() => {
     if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight;
@@ -397,6 +438,7 @@ function newChat() {
   consultPicked.value = [];
   messages.value = [];
   turnError.value = "";
+  retryTurn.value = null;
 }
 
 async function openSession(id) {
@@ -407,13 +449,8 @@ async function openSession(id) {
     const { data } = await api.getMessages(id);
     turnError.value = "";
     currentSessionId.value = id;
-    messages.value = data.map((m) => ({
-      sender: m.sender === "user" ? "user" : "agent",
-      content: m.content,
-      role_code: m.agent_role,
-      role_name: m.role_name,
-      route_source: m.route_source,
-    }));
+    messages.value = data.map(messageRow);
+    retryTurn.value = null;
     scrollBottom();
   } catch (e) {
     ElMessage.error(detail(e, "会话历史加载失败"));
@@ -469,11 +506,23 @@ function onComposeEnter(event) {
   send();
 }
 
+function newRequestKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
 async function send() {
   const text = input.value.trim();
   if (!text || sending.value || msgLoading.value || !team.value) return;
-  const selected = consultPicked.value.map((p) => p.role_code);
-  const consultRoles = selected.length > 1 ? selected : [];
+  const payload = activePayload.value;
+  const consultRoles = payload.consult_roles;
+  const signature = JSON.stringify(payload);
+  const requestKey = retryMatches.value ? retryTurn.value.key : newRequestKey();
+  retryTurn.value = { key: requestKey, signature };
   const controller = new AbortController();
   const base = messages.value.slice();
   const timeout = setTimeout(() => controller.abort(), 330000);
@@ -497,13 +546,9 @@ async function send() {
   }
   scrollBottom();
 
+  let recoveredSessionId = null;
   await streamChat(
-    {
-      session_id: currentSessionId.value,
-      message: text,
-      role_code: selected.length === 1 ? selected[0] : null,
-      consult_roles: consultRoles,
-    },
+    { ...payload, request_key: requestKey },
     {
       onNotice(m) {
         dispatchNotice.value =
@@ -550,7 +595,12 @@ async function send() {
       },
       onDone(result) {
         if (activeTurn !== controller) return;
+        if (result.replayed) {
+          recoveredSessionId = result.session_id;
+          return;
+        }
         currentSessionId.value = result.session_id;
+        retryTurn.value = null;
         if (cur) cur.streaming = false;
         sending.value = false;
         consultPicked.value = [];
@@ -568,6 +618,30 @@ async function send() {
     { signal: controller.signal },
   );
   clearTimeout(timeout);
+  if (activeTurn !== controller) return;
+  if (recoveredSessionId !== null) {
+    try {
+      const { data } = await api.getMessages(recoveredSessionId);
+      if (activeTurn !== controller) return;
+      messages.value = data.map(messageRow);
+      currentSessionId.value = recoveredSessionId;
+      consultPicked.value = [];
+      retryTurn.value = null;
+      turnError.value = "";
+      ElMessage.success("已找回保存的回复");
+      scrollBottom();
+    } catch {
+      if (activeTurn !== controller) return;
+      messages.value = base;
+      input.value = text;
+      turnError.value = "回复已保存，但暂时无法读取。请再次恢复或从会话历史打开。";
+    } finally {
+      if (activeTurn === controller) {
+        sending.value = false;
+        refreshSessions();
+      }
+    }
+  }
   if (activeTurn === controller) activeTurn = null;
 }
 
@@ -711,6 +785,15 @@ onMounted(loadData);
   width: 100%;
   margin: 4px 0 0;
 }
+.chat-starters {
+  max-width: 36rem;
+  margin: clamp(1rem, 7vh, 4rem) auto 0;
+  padding: 0 .75rem;
+}
+.chat-starters h2 { font-size: 1.25rem; margin: 0 0 .5rem; }
+.chat-starters p { color: var(--ui-secondary); margin: 0 0 1rem; line-height: 1.6; }
+.starter-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.starter-actions :deep(.el-button) { margin: 0; }
 .messages :deep(.el-empty) {
   padding: 20px 12px;
   background: transparent;

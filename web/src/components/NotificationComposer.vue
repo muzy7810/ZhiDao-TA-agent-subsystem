@@ -4,6 +4,8 @@
     title="发送站内提醒"
     width="min(560px,94vw)"
     :close-on-click-modal="!sending"
+    :close-on-press-escape="!sending"
+    :show-close="!sending"
   >
     <p class="intro">
       发送给所选组当前的全部正常学生账号；每位成员分别记录已读。
@@ -43,7 +45,7 @@
       ><el-button
         type="primary"
         :loading="sending"
-        :disabled="!teamId || !title.trim() || !content.trim()"
+        :disabled="sending || !teamId || !title.trim() || !content.trim()"
         @click="send"
         >确认发送</el-button
       ></template
@@ -64,6 +66,14 @@ const opened = ref(false),
   content = ref(""),
   error = ref("");
 const templates = {
+  first: {
+    title: "请补交本组进度证据",
+    content: "目前还没有看到本组的进度快照。请确认任务书和规划已经建立，然后提交当前源码并生成评估。若目前没有可提交的源码，请向教师或助教说明正在进行的工作及遇到的问题。",
+  },
+  review: {
+    title: "请核对本组任务书与源码",
+    content: "当前提交的源码可能与任务书不匹配，系统暂未估算进度。请先检查任务书版本及源码是否属于同一项目；若传错，请提交正确源码并重新评估。若资料无误，请向教师或助教说明版本与项目范围。",
+  },
   lag: {
     title: "进度跟进提醒",
     content:
@@ -103,17 +113,20 @@ function applyTemplate() {
   title.value = templates[kind.value].title;
   content.value = templates[kind.value].content;
 }
-function open(list, id = null) {
+function open(list, id = null, template = "lag") {
+  if (sending.value || (id !== null && !list.some((team) => team.id === id))) return false;
   teams.value = list;
   teamId.value = id;
   error.value = "";
-  kind.value = "lag";
+  kind.value = templates[template] ? template : "lag";
   applyTemplate();
   requestKey = newKey();
   lastBody = "";
   opened.value = true;
+  return true;
 }
 async function send() {
+  if (sending.value || !teamId.value || !title.value.trim() || !content.value.trim()) return;
   sending.value = true;
   error.value = "";
   try {
@@ -131,7 +144,11 @@ async function send() {
     });
     ElMessage.success("已发送给" + data.recipients + "位组员");
     opened.value = false;
-    emit("sent");
+    emit("sent", {
+      ...data,
+      teamId: teamId.value,
+      teamName: teams.value.find((team) => team.id === teamId.value)?.name,
+    });
   } catch (e) {
     error.value = detail(e, "发送失败，可重试");
   } finally {

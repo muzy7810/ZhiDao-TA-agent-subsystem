@@ -2,6 +2,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
+from sqlalchemy import case
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_teaching_team, require_roles
@@ -36,7 +37,8 @@ def list_risks(status: Literal["open", "resolved", "ignored"] | None = None, tea
     if status:
         query = query.filter(RiskRecord.status == status)
     total = query.count()
-    rows = query.order_by(RiskRecord.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
+    priority = case((RiskRecord.level == "high", 0), (RiskRecord.level == "medium", 1), else_=2)
+    rows = query.order_by(priority, RiskRecord.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
     return {"total": total, "items": [{"id": r.id, "team_id": r.team_id, "team_no": teams[r.team_id].team_no,
         "team_name": teams[r.team_id].name, "risk_type": r.risk_type, "level": r.level, "status": r.status,
         "description": r.description, "suggestion": r.suggestion, "detected_at": r.detected_at.isoformat() + "Z"} for r in rows]}

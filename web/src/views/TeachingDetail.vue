@@ -4,8 +4,8 @@
       :title="data ? data.team_no + ' · ' + data.name : '课题组详情'"
       description="查看该组任务书、规划与快照；项目基线和任务由学生维护。"
       ><template #actions
-        ><RouterLink class="el-button" :to="homeFor(auth.user?.role)"
-          >返回课题组列表</RouterLink
+        ><RouterLink class="el-button" :to="route.query.from === 'risks' ? riskLink : homeFor(auth.user?.role)"
+          >{{ route.query.from === "risks" ? "返回该组风险" : "返回课题组列表" }}</RouterLink
         ></template
       ></PageHeader
     >
@@ -19,9 +19,14 @@
       <el-tab-pane label="进度快照" name="progress">
         <el-empty
           v-if="!data.history.length"
-          description="尚无进度快照，请在跟进时引导该组上传源码并评估"
-        />
+          description="该组尚未生成进度快照。可以提醒学生提交项目源码并生成评估。"
+        >
+          <RouterLink class="el-button" :to="remindLink">向该组发送提醒</RouterLink>
+        </el-empty>
         <template v-else>
+          <div class="snapshot-heading">
+          <el-tag :type="historical ? 'info' : 'success'">{{ historical ? "历史快照" : "最新快照" }}</el-tag>
+          <el-button v-if="historical" @click="selected = data.history[0].id">回到最新快照</el-button>
           <el-select
             v-model="selected"
             aria-label="选择快照"
@@ -32,6 +37,22 @@
               :value="s.id"
               :label="`${time(s.snapshot_at)} · ${s.progress_pct == null ? &quot;待核对&quot; : s.progress_pct + &quot;%&quot;} · ${s.stage}`"
           /></el-select>
+          </div>
+          <el-alert
+            v-if="isEvidenceMismatch"
+            class="review-callout"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="本次源码与任务书可能不匹配，暂不显示进度估计"
+            description="请先核对项目范围、源码来源和任务书版本；确认后再安排学生补充正确证据。此状态不能作为成绩或完成度判断。"
+          />
+          <div class="review-actions">
+            <RouterLink class="el-button" :to="riskLink">查看该组风险</RouterLink>
+            <RouterLink v-if="!historical" class="el-button el-button--primary" :to="remindLink">
+              {{ isEvidenceMismatch ? "向该组发送核对提醒" : "向该组发送提醒" }}
+            </RouterLink>
+          </div>
           <SnapshotView :snapshot="snapshot" />
         </template>
       </el-tab-pane>
@@ -80,7 +101,7 @@
 <script setup>
 import { formatTime } from "../utils/time";
 import SnapshotView from "../components/SnapshotView.vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import MarkdownIt from "markdown-it";
 import { http, detail } from "../api";
@@ -97,6 +118,15 @@ const data = ref(null),
 const snapshot = computed(() =>
   data.value?.history.find((s) => s.id === selected.value),
 );
+const historical = computed(() => snapshot.value?.id !== data.value?.history[0]?.id);
+const isEvidenceMismatch = computed(
+  () => snapshot.value?.metrics?.evidence_alignment === "mismatch",
+);
+const riskLink = computed(() => ({ path: "/admin/risks", query: { team_id: route.params.teamId } }));
+const remindLink = computed(() => ({
+  path: "/admin/risks",
+  query: { team_id: route.params.teamId, compose: "1", ...(isEvidenceMismatch.value ? { template: "review" } : !data.value?.history.length ? { template: "first" } : {}) },
+}));
 const status = {
   todo: "待开始",
   doing: "进行中",
@@ -104,20 +134,30 @@ const status = {
   blocked: "受阻",
 };
 const time = formatTime;
+let request = 0;
 async function load() {
+  const id = ++request;
   loading.value = true;
   error.value = "";
+  data.value = null;
+  tab.value = "progress";
   try {
-    data.value = (
-      await http.get("/dashboard/teams/" + route.params.teamId)
-    ).data;
+    const response = await http.get("/dashboard/teams/" + route.params.teamId);
+    if (id !== request) return;
+    data.value = response.data;
     selected.value = data.value.history[0]?.id;
   } catch (e) {
+    if (id !== request) return;
     data.value = null;
     error.value = detail(e, "教学资料加载失败");
   } finally {
-    loading.value = false;
+    if (id === request) loading.value = false;
   }
 }
-onMounted(load);
+watch(() => route.params.teamId, load, { immediate: true });
 </script>
+<style scoped>
+.review-callout { margin: 16px 0; }
+.snapshot-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0; }
+</style>

@@ -2,7 +2,7 @@
   <el-container class="view view-teamview team-page">
     <PageHeader
       title="我的课题组"
-      description="维护项目基线、成员技能和任务书；版本变更在全组共享。"
+      description="先确认本组要交付什么。任务书更新会保留历史版本。"
       ><template #actions
         ><RouterLink class="el-button" to="/plan"
           >前往研究规划</RouterLink
@@ -18,84 +18,6 @@
         :closable="false"
       />
       <el-button v-if="loadError" @click="loadTeam">重新加载课题组</el-button>
-      <ProjectSetup
-        v-if="myTeam"
-        :team-id="myTeam.id"
-        :is-leader="isLeader"
-        :name="myTeam.name"
-        @saved="reloadTaskBooks"
-      />
-      <el-card class="card" shadow="never">
-        <template #header>组信息</template>
-        <template v-if="myTeam">
-          <div class="team-line">
-            <el-tag type="primary">{{ myTeam.team_no }}</el-tag>
-            <span class="team-title">{{ myTeam.name }}</span>
-            <span class="ta-name" v-if="myTeam.ta_name"
-              >指导助教：{{ myTeam.ta_name }}</span
-            >
-          </div>
-          <div class="skill-edit">
-            <span class="label">我的技能标签：</span>
-            <el-select
-              v-model="myTags"
-              aria-label="我的技能标签"
-              multiple
-              filterable
-              allow-create
-              default-first-option
-              placeholder="选择或输入标签（最多 10 个）"
-              style="width: min(420px, 100%)"
-              :multiple-limit="10"
-            >
-              <el-option
-                v-for="opt in PRESET_TAGS"
-                :key="opt"
-                :label="opt"
-                :value="opt"
-              />
-            </el-select>
-            <el-button type="primary" :loading="savingTags" @click="saveTags"
-              >保存</el-button
-            >
-          </div>
-        </template>
-        <el-empty
-          v-else-if="!loading && !loadError"
-          description="尚未加入课题组，请联系教师完成教学编组"
-          :image-size="60"
-        />
-      </el-card>
-
-      <el-card v-if="myTeam" class="card" shadow="never">
-        <template #header>成员（{{ members.length }}）</template>
-        <el-table :data="members" size="small">
-          <el-table-column label="姓名" width="140">
-            <template #default="{ row }">
-              {{ row.real_name || row.username }}
-              <el-tag v-if="row.is_leader" size="small" type="warning"
-                >组长</el-tag
-              >
-            </template>
-          </el-table-column>
-          <el-table-column prop="username" label="学号" width="140" />
-          <el-table-column label="技能标签">
-            <template #default="{ row }">
-              <el-tag
-                v-for="t in row.skill_tags"
-                :key="t"
-                size="small"
-                effect="plain"
-                class="tag-chip"
-              >
-                {{ t }}
-              </el-tag>
-              <span v-if="!row.skill_tags?.length" class="no-tags">未填写</span>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-card>
-
       <el-card v-if="myTeam" class="card" shadow="never">
         <template #header>
           课题任务书
@@ -115,6 +37,10 @@
         >
           {{ taskBooks.length ? "修改 / 提交新版本" : "录入任务书" }}
         </el-button>
+        <div v-if="taskBooks.length && !editingTb" class="book-next">
+          <p v-if="recentlySaved" role="status">新任务书已保存。现有规划和历史评估不会自动改写。</p>
+          <RouterLink class="el-button" to="/plan">{{ isLeader ? "下一步：查看或生成规划" : "查看规划与任务" }}</RouterLink>
+        </div>
         <template v-if="isLeader && editingTb">
           <p>
             粘贴正文或导入 PDF / DOCX / Markdown / TXT，预览校正后确认保存。最大
@@ -196,6 +122,84 @@
           </el-timeline-item>
         </el-timeline>
       </el-card>
+      <ProjectSetup
+        v-if="myTeam"
+        :team-id="myTeam.id"
+        :is-leader="isLeader"
+        :name="myTeam.name"
+        @saved="reloadTaskBooks"
+      />
+      <el-card class="card" shadow="never">
+        <template #header>组信息</template>
+        <template v-if="myTeam">
+          <div class="team-line">
+            <el-tag type="primary">{{ myTeam.team_no }}</el-tag>
+            <span class="team-title">{{ myTeam.name }}</span>
+            <span class="ta-name" v-if="myTeam.ta_name"
+              >指导助教：{{ myTeam.ta_name }}</span
+            >
+          </div>
+          <div class="skill-edit">
+            <span class="label">我的技能标签：</span>
+            <el-select
+              v-model="myTags"
+              aria-label="我的技能标签"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              placeholder="选择或输入标签（最多 10 个）"
+              style="width: min(420px, 100%)"
+              :multiple-limit="10"
+            >
+              <el-option
+                v-for="opt in PRESET_TAGS"
+                :key="opt"
+                :label="opt"
+                :value="opt"
+              />
+            </el-select>
+            <el-button type="primary" :loading="savingTags" @click="saveTags"
+              >保存</el-button
+            >
+          </div>
+        </template>
+        <el-empty
+          v-else-if="!loading && !loadError"
+          description="尚未加入课题组，请联系教师完成教学编组"
+          :image-size="60"
+        />
+      </el-card>
+
+      <el-card v-if="myTeam" class="card" shadow="never">
+        <template #header>成员（{{ members.length }}）</template>
+        <el-table :data="members" size="small">
+          <el-table-column label="姓名" width="140">
+            <template #default="{ row }">
+              {{ row.real_name || row.username }}
+              <el-tag v-if="row.is_leader" size="small" type="warning"
+                >组长</el-tag
+              >
+            </template>
+          </el-table-column>
+          <el-table-column prop="username" label="学号" width="140" />
+          <el-table-column label="技能标签">
+            <template #default="{ row }">
+              <el-tag
+                v-for="t in row.skill_tags"
+                :key="t"
+                size="small"
+                effect="plain"
+                class="tag-chip"
+              >
+                {{ t }}
+              </el-tag>
+              <span v-if="!row.skill_tags?.length" class="no-tags">未填写</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+
     </div>
 
     <el-dialog
@@ -246,6 +250,7 @@ const tbTitle = ref("");
 const tbContent = ref("");
 const savingTb = ref(false);
 const taskBooks = ref([]);
+const recentlySaved = ref(false);
 const viewTb = ref(null);
 const tbDlgVisible = ref(false);
 const editingTb = ref(false);
@@ -351,6 +356,7 @@ async function saveTaskBook() {
     editingTb.value = false;
     tbTitle.value = "";
     tbContent.value = "";
+    recentlySaved.value = true;
     taskBooks.value = [
       data,
       ...taskBooks.value.filter((book) => book.id !== data.id),

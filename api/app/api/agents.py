@@ -3,7 +3,7 @@ from contextlib import aclosing
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_student_team
@@ -17,6 +17,7 @@ from app.services.agent_runtime import (
     run_consult,
     sse_event,
 )
+from app.services.chat_receipts import TurnKey, claim_turn
 from app.services.dispatch import assess
 from app.services.faq_matcher import match_confirmed
 from app.services.llm_gateway import LLMError
@@ -51,6 +52,15 @@ def _validate_consult_roles(db: Session, consult_roles: list[str]) -> list[str]:
     return [rc for rc in (_validate_role(db, rc) for rc in requested) if rc is not None]
 
 
+def _replay(db, key):
+    saved = key.receipt(db) if key else None
+    if saved is None:
+        return None
+    if saved.fingerprint != key.fingerprint:
+        raise ChatRejected("这次发送的内容已变更，请作为新问题发送")
+    return sse_event("done", {"session_id": saved.session_id, "replayed": True})
+
+
 @router.post("/chat")
 def chat(
     body: ChatIn,
@@ -59,21 +69,46 @@ def chat(
 ):
     """对话：自动路由 / 定向咨询（role_code）/ 多角色会诊（consult_roles ≥2），SSE 流式返回。"""
     team = get_student_team(db, user)
-    consult_roles = _validate_consult_roles(db, body.consult_roles)
-    forced = _validate_role(db, body.role_code)
+    key = TurnKey.from_body(user.id, team.id, body)
+    try:
+        replay = _replay(db, key)
+    except ChatRejected as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    consult_roles = _validate_consult_roles(db, body.consult_roles) if not replay else []
+    forced = _validate_role(db, body.role_code) if not replay else None
     if forced and consult_roles:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "定向咨询与会诊不能同时使用")
 
     async def gen():
         try:
-            events = (run_consult(db, user, team, body.message, body.session_id, consult_roles)
-                      if consult_roles else run_chat(db, user, team, body.message, body.session_id, forced))
-            async with aclosing(events) as stream:
-                async for event in stream:
-                    yield event
+            if replay:
+                yield replay
+                return
+            with claim_turn(key) as claimed:
+                existing = _replay(db, key)
+                if existing:
+                    yield existing
+                    return
+                if not claimed:
+                    yield sse_event("error", {"message": "这次提问仍在处理，请稍后恢复或重试。"})
+                    return
+                events = (run_consult(db, user, team, body.message, body.session_id, consult_roles, key)
+                          if consult_roles else run_chat(db, user, team, body.message, body.session_id, forced, key))
+                async with aclosing(events) as stream:
+                    async for event in stream:
+                        yield event
         except ChatRejected as exc:
             db.rollback()
             yield sse_event("error", {"message": str(exc)})
+        except IntegrityError:
+            # Another worker may have committed this key first. Roll back all of this worker's rows.
+            db.rollback()
+            try:
+                existing = _replay(db, key)
+            except ChatRejected as exc:
+                yield sse_event("error", {"message": str(exc)})
+                return
+            yield existing or sse_event("error", {"message": FRIENDLY_LLM_ERROR})
         except (LLMError, SQLAlchemyError) as exc:
             db.rollback()
             logging.getLogger(__name__).warning("对话未完成：%s", type(exc).__name__)

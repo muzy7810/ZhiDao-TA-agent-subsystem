@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
@@ -22,7 +23,7 @@ os.environ.update(APP_ENV="test", DATABASE_URL="sqlite:///" + (Path(scratch.name
 from app.api.agents import chat  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import ChatMessage, ChatSession, CommonQuestion, Team, User  # noqa: E402
+from app.models import ChatMessage, ChatSession, ChatTurnReceipt, CommonQuestion, Team, User  # noqa: E402
 from app.schemas.chat import ChatIn  # noqa: E402
 from app.seeds.seed import seed  # noqa: E402
 from app.services import llm_gateway  # noqa: E402
@@ -76,10 +77,10 @@ def login(username, password):
     return {"Authorization": "Bearer " + r.json()["access_token"]}
 
 
-def events(message, *, sid=None, roles=None, role="backend", headers=None):
+def events(message, *, sid=None, roles=None, role="backend", headers=None, request_key=None):
     r = client.post("/api/v1/agent/chat", headers=headers or h, json={
         "message": message, "role_code": role if not roles else None, "session_id": sid,
-        "consult_roles": roles or [],
+        "consult_roles": roles or [], "request_key": str(request_key) if request_key else None,
     })
     r.raise_for_status()
     return [(part.splitlines()[0][7:], json.loads(part.splitlines()[1][6:]))
@@ -200,6 +201,55 @@ with patch.object(llm_gateway.httpx, "AsyncClient", lambda **kw: real_client(
     check("模型返回后重查归档状态，阻止迟到的写入", len(frames) == 1 and
           "event: error" in frames[0] and history(sid) == before)
     client.patch(f"/api/v1/sessions/{sid}", headers=h, json={"status": "active"}).raise_for_status()
+
+
+    # Same first-turn key with session_id=null recovers the DB-allocated session.
+    key = uuid4()
+    question = "断线发生在提交之后，确认同一次发送"
+    responses.append(good("已经保存的回复"))
+    first = events(question, request_key=key)
+    recovered_id = first[-1][1]["session_id"]
+    called = len(requests)
+    replay = events(question, request_key=key)
+    check("终帧丢失后，原请求键只恢复已保存会话且不再次调用模型",
+          replay == [("done", {"session_id": recovered_id, "replayed": True})] and len(requests) == called)
+    check("恢复不会新增会话或重复写消息", [row["content"] for row in history(recovered_id)] ==
+          [question, "已经保存的回复"] and
+          len([s for s in client.get("/api/v1/sessions", headers=h).json() if s["title"] == question]) == 1)
+    collision = client.post("/api/v1/agent/chat", headers=h,
+                            json={"message": "更改过的问题", "request_key": str(key), "role_code": "backend"})
+    check("请求键不能用于改变后的问题", collision.status_code == 409 and len(requests) == called)
+    for other in [member, foreign]:
+        responses.append(good("其他账号各自提交"))
+        result = events(question, headers=other, request_key=key)
+        check("恢复只对原账号和课题组生效", not result[-1][1].get("replayed")
+              and result[-1][1]["session_id"] != recovered_id)
+
+    busy_key = uuid4()
+
+    async def hold_and_retry():
+        with SessionLocal() as original, SessionLocal() as duplicate:
+            request = ChatIn(message="测试并行恢复", request_key=busy_key, role_code="backend")
+            a = original.query(User).filter_by(username="stu101").one()
+            b = duplicate.query(User).filter_by(username="stu101").one()
+            running = chat(request, a, original).body_iterator
+            assert "event: meta" in await anext(running)
+            rejected = [frame async for frame in chat(request, b, duplicate).body_iterator]
+            await running.aclose()
+            return rejected
+
+    count = len(requests)
+    duplicate = asyncio.run(hold_and_retry())
+    check("同时重试不能启动第二次模型调用", len(duplicate) == 1 and "仍在处理" in duplicate[0]
+          and len(requests) == count)
+    responses.append(good("中止后重新生成"))
+    retried = events("测试并行恢复", request_key=busy_key)
+    check("中止未提交的轮次可以用原请求键重试", terminal(retried) == ["done"]
+          and not retried[-1][1].get("replayed") and len(requests) == count + 1)
+
+    with SessionLocal() as db:
+        receipt = db.query(ChatTurnReceipt).filter_by(request_key=str(key), session_id=recovered_id).one()
+        check("回执只持久化摘要和会话关联", receipt.fingerprint != question and len(receipt.fingerprint) == 64)
 
     responses.append(good("隔离组回答"))
     events("这是另一组的原始待审核问题", headers=foreign)

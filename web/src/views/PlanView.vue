@@ -2,24 +2,21 @@
   <el-container class="view view-planview plan-page">
     <PageHeader
       title="研究规划"
-      description="按里程碑推进任务；新增与删除申请由组长审核，状态为人工维护。"
+      description="查看本组要做的任务，并按实际进展更新状态。"
       ><template #actions
-        ><el-select
-          v-if="versions.length"
-          v-model="viewVersion"
-          aria-label="规划版本"
-          style="width: 190px"
-          @change="() => loadPlan()"
-          ><el-option
-            v-for="v in versions"
-            :key="v.version"
-            :value="v.version"
-            :label="`v${v.version} · ${v.generated_by === 'ai' ? 'AI生成' : v.generated_by === 'taskbook' ? '任务书提取' : '手动'}`" /></el-select
+        ><label v-if="versions.length" class="version-choice">
+          <span>规划版本</span>
+          <select v-model.number="viewVersion" :disabled="loading" @change="() => loadPlan()">
+            <option v-for="v in versions" :key="v.version" :value="v.version">
+              v{{ v.version }} · {{ v.version === versions.at(-1)?.version ? "当前" : "历史" }}
+            </option>
+          </select>
+        </label
         ><el-button
-          v-if="isLeader"
+          v-if="isLeader && !historical"
           type="primary"
           :loading="generating"
-          :disabled="!latestTaskBookId"
+          :disabled="loading || !latestTaskBookId"
           @click="onGenerate"
           >{{ current ? "生成新版本规划" : "生成规划" }}</el-button
         ></template
@@ -35,23 +32,39 @@
       /><el-button v-if="metaError" @click="initialize">重新加载规划</el-button
       ><el-empty
         v-if="hasTeam === false && !metaError"
-        description="尚未加入课题组，请联系教师完成教学编组"
+        description="还没有分到课题组。请联系课程教师完成编组。"
       />
       <el-alert v-if="generateError" :title="generateError" type="error" :closable="false" />
+      <div v-if="historical" class="plan-context">
+        <p><strong>正在查看历史规划 v{{ current.version }}</strong> · 历史任务只读。</p>
+        <el-button @click="loadPlan(false)">返回当前规划</el-button>
+      </div>
+      <div v-else-if="current && latestTaskBookId && current.task_book_id !== latestTaskBookId" class="plan-context">
+        <p><strong>规划仍基于较早的依据。</strong> 当前任务保留；请对照最新任务书后再决定是否生成新规划。</p>
+        <RouterLink to="/team">查看最新任务书</RouterLink>
+      </div>
+      <div v-else-if="current" class="plan-context">
+        <p>{{ doneCount }}/{{ current.tasks.length }} 项标记完成 · 由组员更新，不能作为验收结果。</p>
+        <RouterLink to="/progress">有阶段成果？提交源码</RouterLink>
+      </div>
       <TaskRequests
-        v-if="hasTeam"
+        v-if="hasTeam && isLeader && !historical"
+        id="task-requests"
+        tabindex="-1"
         ref="requestPanel"
         :is-leader="isLeader"
         @changed="loadPlan"
       />
       <el-alert
-        v-if="hasTeam && !isLeader"
+        v-if="hasTeam && !isLeader && !historical"
         title="新增和删除须经组长审核；普通编辑及状态更新可直接保存。"
         type="info"
         :closable="false"
       />
+      <details v-if="current && !historical" class="batch-options" @toggle="bulkOpen = $event.target.open">
+        <summary>批量操作任务</summary>
       <TaskBulk
-        v-if="current"
+        v-if="bulkOpen"
         :ids="selected"
         :tasks="current.tasks"
         :is-leader="isLeader"
@@ -59,6 +72,7 @@
         @select="selected = $event"
         @changed="reloadAll"
       />
+      </details>
       <el-alert
         v-if="!current && !loading && hasTeam"
         type="info"
@@ -69,7 +83,7 @@
         <RouterLink v-if="isLeader && !latestTaskBookId" class="el-button" to="/team"
           >先录入任务书</RouterLink>
         <el-button type="primary" @click="openAdd('')">{{
-          isLeader ? "创建第一个任务" : "申请新增第一个任务"
+          isLeader ? "手动创建第一个任务" : "申请新增第一个任务"
         }}</el-button>
       </div>
 
@@ -92,9 +106,10 @@
             <span class="col-count">{{ ms.tasks.length }}</span>
           </div>
           <div class="col-body">
-            <div v-for="t in ms.tasks" :key="t.id" class="task-card">
+            <div v-for="t in ms.tasks" :key="t.id" :id="'task-' + t.id" tabindex="-1" class="task-card">
               <div class="task-state">
                 <el-checkbox
+                  v-if="!historical && bulkOpen"
                   :model-value="selected.includes(t.id)"
                   @change="
                     (checked) =>
@@ -124,7 +139,7 @@
                   >{{ t.due_date }} 截止</span
                 >
               </div>
-              <div class="t-actions">
+              <div v-if="!historical" class="t-actions">
                 <el-select
                   :model-value="t.status"
                   :aria-label="'任务状态：' + t.title"
@@ -157,16 +172,19 @@
                 </el-popconfirm>
               </div>
             </div>
-            <el-button class="add-btn" size="small" @click="openAdd(ms.name)">{{
+            <el-button class="add-btn" size="small" v-if="!historical" @click="openAdd(ms.name)">{{
               isLeader ? "新增任务" : "申请新增任务"
             }}</el-button>
           </div>
         </div>
       </div>
 
-      <div v-if="current" class="done-summary">
-        进度：{{ doneCount }}/{{ current.tasks.length }} 已完成（人工自报）
-      </div>
+      <TaskRequests
+        v-if="hasTeam && !isLeader && !historical"
+        ref="requestPanel"
+        :is-leader="false"
+        @changed="loadPlan"
+      />
     </div>
 
     <el-dialog
@@ -224,7 +242,8 @@
 
 <script setup>
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { api, detail } from "../api";
 import TaskRequests from "../components/TaskRequests.vue";
 import TaskBulk from "../components/TaskBulk.vue";
@@ -266,7 +285,18 @@ const form = ref({
   due_date: null,
 });
 const selected = ref([]);
+const bulkOpen = ref(false);
 const requestPanel = ref(null);
+const route = useRoute();
+const historical = computed(() => current.value && current.value.version !== versions.value.at(-1)?.version);
+async function revealTarget() {
+  if (!/^#(?:task-requests|task-\d+)$/.test(route.hash)) return;
+  await nextTick();
+  const target = document.getElementById(route.hash.slice(1));
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "start" });
+}
+watch(() => route.hash, revealTarget);
 async function reloadAll() {
   await loadPlan();
   await requestPanel.value?.load();
@@ -301,8 +331,7 @@ async function loadPlan(keepVersion = true) {
     current.value = data.current;
     selected.value = [];
     versions.value = data.versions;
-    if (!viewVersion.value && data.current)
-      viewVersion.value = data.current.version;
+    viewVersion.value = data.current?.version ?? null;
   } catch (e) {
     metaError.value = detail(e, "规划加载失败，请重试");
   } finally {
@@ -327,15 +356,17 @@ async function loadMeta() {
 
 const generateError = ref("");
 async function onGenerate() {
-  if (generating.value) return;
+  if (generating.value || !latestTaskBookId.value || historical.value) return;
   generateError.value = "";
-  const tip = current.value
-    ? `将基于最新任务书重新生成规划（新版本 v${(versions.value[versions.value.length - 1]?.version || 0) + 1}），现有任务保留在旧版本中。继续？`
-    : "将基于最新任务书生成研究规划，继续？";
-  try {
-    await ElMessageBox.confirm(tip, "生成研究规划", { type: "info" });
-  } catch {
-    return;
+  if (current.value) {
+    try {
+      await ElMessageBox.confirm(
+        "将按最新任务书生成新规划。旧任务和状态仍可在历史版本查看，不会转到新规划。继续？",
+        "生成研究规划", { type: "info" },
+      );
+    } catch {
+      return;
+    }
   }
   generating.value = true;
   try {
@@ -436,6 +467,7 @@ async function initialize() {
   loading.value = true;
   await loadMeta();
   if (hasTeam.value && !metaError.value) await loadPlan(false);
+  await revealTarget();
   loading.value = false;
 }
 onMounted(initialize);

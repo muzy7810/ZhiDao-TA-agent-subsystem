@@ -128,10 +128,11 @@ const role = computed(() => auth.user?.role),
   unread = ref(0),
   faqPending = ref(null);
 const studentItems = [
-  ["/chat", "智能会话"],
+  ["/home", "项目首页"],
   ["/team", "我的课题组"],
   ["/plan", "研究规划"],
-  ["/progress", "本组进度"],
+  ["/progress", "成果与进度"],
+  ["/chat", "智导问答"],
   ["/notifications", "站内提醒"],
   ["/faq", "常见问题"],
 ];
@@ -145,6 +146,7 @@ const workspace = computed(() =>
     : workspaces[role.value] || { title: "工作台", items: [] },
 );
 const icons = {
+  "/home": DataAnalysis,
   "/chat": ChatDotRound,
   "/team": UserFilled,
   "/plan": Calendar,
@@ -192,6 +194,7 @@ const leaderLabel = computed(() =>
       : " · 组员"
     : "",
 );
+provide("workspaceUnread", unread);
 provide("setFaqPendingCount", (value) => {
   faqPending.value = value;
 });

@@ -3,8 +3,8 @@ export async function streamChat(body, handlers = {}, { signal } = {}) {
   const token = localStorage.getItem('token')
   let reader
   const interrupted = () => handlers.onError?.(
-    signal?.aborted ? '已停止等待。若连接在保存时中断，请先查看会话历史。'
-      : '连接中断。请先查看会话历史，再决定是否重试。',
+    signal?.aborted ? '已停止等待。可以恢复或重试这次提问。'
+      : '连接中断。恢复或重试这次提问时，会先检查是否已保存。',
   )
   try {
     const resp = await fetch('/api/v1/agent/chat', {
@@ -25,7 +25,7 @@ export async function streamChat(body, handlers = {}, { signal } = {}) {
     }
     if (!resp.body || !resp.headers.get('content-type')?.includes('text/event-stream')) {
       await resp.body?.cancel()
-      handlers.onError?.('回复格式异常，请先查看会话历史')
+      handlers.onError?.('回复异常。可以恢复或重试这次提问。')
       return
     }
     reader = resp.body.getReader()
@@ -39,7 +39,7 @@ export async function streamChat(body, handlers = {}, { signal } = {}) {
       }
       buf += decoder.decode(value, { stream: true })
       if (buf.length > 128 * 1024) {
-        handlers.onError?.('回复格式异常，请先查看会话历史')
+        handlers.onError?.('回复异常。可以恢复或重试这次提问。')
         return
       }
       let sep
@@ -58,7 +58,7 @@ export async function streamChat(body, handlers = {}, { signal } = {}) {
           payload = JSON.parse(lines.join('\n'))
           if (!payload || typeof payload !== 'object') throw new Error()
         } catch {
-          handlers.onError?.('回复格式异常，请先查看会话历史')
+          handlers.onError?.('回复异常。可以恢复或重试这次提问。')
           return
         }
         if (event === 'notice') handlers.onNotice?.(payload)
