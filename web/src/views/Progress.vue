@@ -111,6 +111,7 @@
           </div>
           <el-button
             v-if="current.id !== data?.current?.id"
+            :disabled="busy || loading"
             @click="current = data.current"
             >回到最新</el-button
           >
@@ -189,6 +190,7 @@
                 ><el-button
                   link
                   type="primary"
+                  :disabled="busy || loading"
                   :aria-label="'查看快照' + row.id + '的依据'"
                   @click="current = row"
                   >查看依据</el-button

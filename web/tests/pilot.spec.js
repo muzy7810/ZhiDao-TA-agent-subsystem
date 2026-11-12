@@ -130,9 +130,14 @@ test('five roles carry evidence, approval, risk and reminder through the real ap
     const refresh = page.getByRole('button', { name: '重新评估已上传源码' })
     await refresh.click()
     await expect(page.getByText('基于证据的进度估计')).toBeVisible()
-    const first = (await (await requestApi(page, 'GET', '/progress/1')).json()).current.id
+    const firstState = await (await requestApi(page, 'GET', '/progress/1')).json()
+    const first = firstState.current.id
     await refresh.click()
     await expect.poll(async () => (await (await requestApi(page, 'GET', '/progress/1')).json()).current.id).toBeGreaterThan(first)
+    const latest = await (await requestApi(page, 'GET', '/progress/1')).json()
+    expect(latest.archive.id).toBe(firstState.archive.id)
+    expect(latest.current.metrics.evidence.archive.id).toBe(firstState.archive.id)
+    await expect(page.locator('.snapshot-toolbar')).toContainText('#' + latest.current.id + ' ·')
     await page.getByRole('button', { name: '查看快照' + first + '的依据' }).click()
     await expect(page.getByRole('button', { name: '回到最新' })).toBeVisible()
     await expect(page.getByText(/不是验收结果或成绩/)).toBeVisible()
