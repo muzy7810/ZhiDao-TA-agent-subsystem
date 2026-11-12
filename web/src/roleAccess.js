@@ -1,4 +1,4 @@
-export const homeFor = (role) => ({ student: '/chat', teacher: '/admin/dashboard', ta: '/admin/my-teams', admin: '/admin/users' })[role] || '/login'
+export const homeFor = (role) => ({ student: '/home', teacher: '/admin/dashboard', ta: '/admin/my-teams', admin: '/admin/users' })[role] || '/login'
 export const workspaces = {
   teacher: { title: '教学总览', description: '掌握全班进度与共性问题，安排课题组和指导助教。', items: [
     ['/admin/dashboard', '全局进度'], ['/admin/risks', '风险跟进'], ['/admin/notifications', '已发送提醒'], ['/admin/faq-stats', '共性问题'], ['/admin/manage', '教学编组'],

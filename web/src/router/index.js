@@ -39,6 +39,7 @@ const routes = [
     ],
   },
   { path: '/notifications', component: () => import('../views/NotifyCenter.vue'), meta: { roles: ['student'] } },
+  { path: '/home', component: () => import('../views/StudentHome.vue'), meta: { roles: ['student'] } },
   { path: '/chat', component: () => import('../views/Chat.vue'), meta: { roles: ['student'] } },
   { path: '/team', component: () => import('../views/TeamView.vue'), meta: { roles: ['student'] } },
   { path: '/plan', component: () => import('../views/PlanView.vue'), meta: { roles: ['student'] } },

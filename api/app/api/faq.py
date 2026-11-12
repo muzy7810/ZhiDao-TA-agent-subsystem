@@ -74,7 +74,10 @@ def faq_stats(user: User = Depends(require_roles("ta", "teacher")), db: Session 
         cand_q = db.query(CommonQuestion).filter(CommonQuestion.status == "candidate")
         cand_q = cand_q.filter(_faq_scope(db, user))
         candidate_pending = cand_q.count()
-        today_start = datetime.datetime.combine(datetime.date.today(), datetime.time.min)
+        shanghai = datetime.timezone(datetime.timedelta(hours=8))
+        day = datetime.datetime.now(shanghai).date()
+        today_start = datetime.datetime.combine(day, datetime.time.min, tzinfo=shanghai)
+        today_start = today_start.astimezone(datetime.timezone.utc).replace(tzinfo=None)
         today_confirmed = (
             db.query(CommonQuestion)
             .filter(
