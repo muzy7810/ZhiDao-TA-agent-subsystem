@@ -32,7 +32,20 @@
               :value="s.id"
               :label="`${time(s.snapshot_at)} · ${s.progress_pct == null ? &quot;待核对&quot; : s.progress_pct + &quot;%&quot;} · ${s.stage}`"
           /></el-select>
+          <el-alert
+            v-if="isEvidenceMismatch"
+            class="review-callout"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="本次源码与任务书可能不匹配，暂不显示进度估计"
+            description="请先核对项目范围、源码来源和任务书版本；确认后再安排学生补充正确证据。此状态不能作为成绩或完成度判断。"
+          />
           <SnapshotView :snapshot="snapshot" />
+          <div v-if="isEvidenceMismatch" class="review-actions">
+            <RouterLink class="el-button" :to="riskLink">查看该组风险</RouterLink>
+            <RouterLink class="el-button el-button--primary" :to="remindLink">向该组发送核对提醒</RouterLink>
+          </div>
         </template>
       </el-tab-pane>
       <el-tab-pane label="研究规划" name="plan"
@@ -97,6 +110,11 @@ const data = ref(null),
 const snapshot = computed(() =>
   data.value?.history.find((s) => s.id === selected.value),
 );
+const isEvidenceMismatch = computed(
+  () => snapshot.value?.metrics?.evidence_alignment === "mismatch",
+);
+const riskLink = computed(() => ({ path: "/admin/risks", query: { team_id: route.params.teamId } }));
+const remindLink = computed(() => ({ path: "/admin/risks", query: { team_id: route.params.teamId, compose: "1" } }));
 const status = {
   todo: "待开始",
   doing: "进行中",
@@ -121,3 +139,7 @@ async function load() {
 }
 onMounted(load);
 </script>
+<style scoped>
+.review-callout { margin: 16px 0; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0; }
+</style>

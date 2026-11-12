@@ -227,3 +227,30 @@ test('mobile chat keeps the draft after broken stream and stop, then saves one r
     await fits(page)
   })
 })
+
+test('teaching staff can distinguish mismatched evidence and start a team-specific follow-up', async ({ browser }) => {
+  await withRole(browser, { width: 768, height: 900 }, 'teacher001', 'Teacher@123', async page => {
+    const reviewTeam = [{
+      id: 1, team_no: 'U01', name: '证据核对课题', ta_name: null, member_count: 2,
+      stage: '待核对', progress_pct: null, snapshot_at: '2026-11-12T00:00:00Z', health: 'review',
+    }]
+    await page.route('**/api/v1/dashboard/teams', route => route.fulfill({ json: reviewTeam }))
+    await page.reload()
+    await expect(page.getByText('证据待核对', { exact: true }).first()).toBeVisible()
+    await page.locator('.filters .el-select').click()
+    await page.getByRole('option', { name: '证据待核对' }).click()
+    await expect(page.getByText('先核对任务书与源码是否属于同一项目')).toBeVisible()
+
+    await page.route('**/api/v1/dashboard/teams/1', route => route.fulfill({ json: {
+      team_no: 'U01', name: '证据核对课题', taskbooks: [], plan: null,
+      history: [{ id: 9, snapshot_at: '2026-11-12T00:00:00Z', progress_pct: null, stage: '待核对', trigger: 'manual', detail: '来源不匹配', metrics: { evidence_alignment: 'mismatch', evidence: {}, schedule: {} } }],
+    } }))
+    await page.getByRole('link', { name: '核对证据与跟进 →' }).click()
+    await expect(page.getByText('本次源码与任务书可能不匹配，暂不显示进度估计')).toBeVisible()
+    await page.getByRole('link', { name: '向该组发送核对提醒' }).click()
+    await expect(page).toHaveURL(/\/admin\/risks\?team_id=1&compose=1/)
+    await expect(page.getByRole('dialog', { name: '发送站内提醒' })).toBeVisible()
+    await expect(page.getByRole('dialog').getByLabel('课题组')).toBeVisible()
+    await fits(page)
+  })
+})

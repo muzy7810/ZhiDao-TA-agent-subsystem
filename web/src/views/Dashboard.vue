@@ -25,6 +25,10 @@
         }}</strong>
       </article>
       <article>
+        <span>证据待核对</span
+        ><strong>{{ teams.filter((t) => t.health === "review").length }}</strong>
+      </article>
+      <article>
         <span>尚未采集</span
         ><strong>{{ teams.filter((t) => t.health === "none").length }}</strong>
       </article>
@@ -36,8 +40,8 @@
       ><router-link to="/admin/personas">维护人设与试问 →</router-link>
     </div>
     <p class="guide">
-      颜色仅按最新估计值划分：绿色 ≥60%，黄色 20%–不足60%，红色
-      &lt;20%；灰色表示无快照。请结合工期、任务与实际成果判断。
+      绿色、黄色和红色仅按最新估计值划分；“证据待核对”不代表高低进度，
+      不能用于评分。灰色表示尚无快照。请结合工期、任务与实际成果判断。
     </p>
     <div class="filters">
       <el-input
@@ -51,7 +55,7 @@
         aria-label="筛选进度状态"
         ><el-option label="全部状态" value="" /><el-option
           label="需要关注"
-          value="attention" /><el-option label="尚未采集" value="none"
+          value="attention" /><el-option label="证据待核对" value="review" /><el-option label="尚未采集" value="none"
       /></el-select>
     </div>
     <el-empty
@@ -87,8 +91,14 @@
               : "尚未生成快照"
           }}
         </p>
+        <p class="team-action" v-if="t.health === 'review'">
+          先核对任务书与源码是否属于同一项目，再决定是否跟进。
+        </p>
+        <p class="team-action" v-else-if="t.health === 'none'">
+          尚无证据快照；请引导学生先提交任务书、规划和源码。
+        </p>
         <router-link :to="'/admin/teams/' + t.id"
-          >查看任务书、规划与进度依据 →</router-link
+          >{{ t.health === 'review' ? '核对证据与跟进 →' : '查看任务书、规划与进度依据 →' }}</router-link
         ></el-card
       >
     </div>
@@ -128,7 +138,7 @@ const healthLabel = (h) =>
     h
   ] || h;
 const healthColor = (h) =>
-  ({ green: "#16a34a", yellow: "#d97706", red: "#dc2626", none: "#94a3b8" })[h];
+  ({ green: "#16a34a", yellow: "#d97706", review: "#d97706", red: "#dc2626", none: "#94a3b8" })[h];
 const fmtTime = formatTime;
 async function load() {
   loading.value = true;

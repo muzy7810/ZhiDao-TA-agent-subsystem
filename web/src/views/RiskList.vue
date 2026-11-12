@@ -78,10 +78,12 @@
 </template>
 <script setup>
 import { formatTime } from "../utils/time";
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import { http, detail } from "../api";
 import NotificationComposer from "../components/NotificationComposer.vue";
+const route = useRoute();
 const items = ref([]),
   teams = ref([]),
   status = ref("open"),
@@ -99,6 +101,16 @@ const labels = {
     test_missing: "测试证据待补齐",
   },
   statuses = { open: "待跟进", resolved: "已解决", ignored: "已忽略" };
+function queryTeamId() {
+  const value = Number(route.query.team_id);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+function applyQuery({ openComposer = false } = {}) {
+  const requestedTeam = queryTeamId();
+  if (requestedTeam) teamId.value = requestedTeam;
+  if (openComposer && route.query.compose === "1" && requestedTeam && composer.value)
+    composer.value.open(teams.value, requestedTeam);
+}
 async function load() {
   loading.value = true;
   error.value = "";
@@ -155,6 +167,15 @@ onMounted(async () => {
   } catch (e) {
     error.value = detail(e, "课题组加载失败");
   }
+  applyQuery();
   await load();
+  applyQuery({ openComposer: true });
 });
+watch(
+  () => route.query,
+  () => {
+    applyQuery({ openComposer: true });
+    search();
+  },
+);
 </script>
