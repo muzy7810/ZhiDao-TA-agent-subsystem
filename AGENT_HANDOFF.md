@@ -43,19 +43,19 @@
 
 1. 管理员首登改密、建或导入账号 → 教师导入分组并分配助教。生产不能用学号自动生成学生密码；开发演示才保留自动建号。
 2. 组长在「项目与任务书」上传 PDF/DOCX/MD/TXT 并设置开始日期/总天数；只提取文本，保留版本。任务书 `mode=taskbook` 提取显式周计划；`auto` 优先 AI，失败或周次不一致时回退原文提取。长任务书可能触发回退或返回错误，不能记成 AI 生成成功。
-3. 学生在「本组进度」选 ZIP 或 Git，生成规则/模型融合快照。教师、助教查看同一证据、处理风险、发组提醒；学生从个人通知页查看并标已读。
+3. 学生在「本组进度」选 ZIP 或 Git，生成带规则/模型估计的快照；#58 对明确错配的源码显示待核对，不给分。教师、助教查看同一证据、处理风险、发组提醒；学生从个人通知页查看并标已读。
 4. 定时器默认北京时间 02:00，只重新评估已有 ZIP 的组，之后扫描风险；不会自动拉 Git 或读取学生本机代码。本地演示通常关闭调度。手动与定时共用评估逻辑，定时按 `(team_id, scheduled_day)` 去重，单组失败隔离，手动不受该键限制。
 5. 通知发出时固定收件人，转组仍可回看已收消息；新成员不补收旧消息；`request_key` 让重试不重复发。
 
-问答是八种角色提示词与编排（`pm`、`project_manager`、`frontend`、`backend`、`algorithm`、`test`、`ui`、`deploy`）及 `dispatcher`。自动路由、定向、短追问沿用及多角色会诊均已实现。FAQ 用字符 bigram Jaccard 匹配，命中直接返回；未做向量 FAQ/embedding 路由。系统不替学生改代码、执行训练、安装依赖或运行上传代码。
+问答包含八种专业角色和编排（`pm`、`project_manager`、`frontend`、`backend`、`algorithm`、`test`、`ui`、`deploy`）及 `dispatcher`。支持自动路由、定向、短追问和多角色会诊；#58 默认单角色，手选 2–4 个角色才会诊。FAQ 用字符 bigram Jaccard 匹配，命中直接返回；未做向量 FAQ/embedding 路由。系统不替学生改代码、执行训练、安装依赖或运行上传代码。
 
 ## 3. 进度证据与接口
 
 - ZIP：`POST /api/v1/progress/{id}/archives`，默认 50MB、单文件 10MB，限制条目数、路径、展开大小和压缩比。只静态解析；同最新 SHA256 复用归档版本和上传时间。新评估先复核归档哈希，缺失或损坏提示重传。ZIP 没有 Git 证据，`commits_7d` 为未知，不能把上传次数当提交。
-- Git：`POST /api/v1/progress/{id}/repo` 设置/清空 `repo_url`，同组共享；`POST /api/v1/progress/{id}/refresh` 的 `{"source":"git"}` 浅克隆（深度 200）并取近 7 天提交数、numstat 净增量和静态结构。面向公开仓库，私有仓库未支持；本地测试用 `file://`，运行时协议校验以代码为准（当前接受 HTTPS/HTTP/file）。`ZHIDAO_GIT_PROXY` 仅用于 Git 子进程。默认刷新为 ZIP，亦可显式传 `{"source":"zip"}`。
+- Git：`POST /api/v1/progress/{id}/repo` 设置/清空 `repo_url`，同组共享；`POST /api/v1/progress/{id}/refresh` 的 `{"source":"git"}` 浅克隆（深度 200）并取近 7 天提交数、numstat 净增量和静态结构。远端 main 基线曾接受 HTTP 与本地文件地址；#58 在绑定与刷新两处仅接受公开 GitHub HTTPS（禁止重定向、子模块、符号链接和用户提供的端口/查询），并限制克隆时长、大小与并行数。私库不支持；真实本地 Git 仓库只在测试内替换网络传输，不开放运行时 file 协议。`ZHIDAO_GIT_PROXY` 仅用于 Git 子进程。默认刷新为 ZIP，亦可显式传 `{"source":"zip"}`。
 - 两轨使用同一套结构标记与融合评估；Git 快照标 `metrics.source=git`、`algorithm_version=git-evidence-v1`，含来源与真实近期提交，但未验证提交者身份。ZIP/Git 不证明源码可运行、测试通过或完成部署；进度是估计，旧快照不是实时数据。
 - 快照保留当时任务书/规划版本及源码依据，后续编辑不改写历史；前端提示过时及旧规划依据。模型调用失败、输出校验失败各有 warning；没有真实模型时说明规则回退。#53 已兼容 Qwen 常见的 `[{step,acceptance}]`，#54 修复 `Dockerfile`、`Main.PY` 等大小写差异。
-- API 根路径 `/api/v1`，JSON、JWT Bearer、整数 ID、ISO 8601；上传 multipart、对话 SSE。错误 `detail` 用用户能理解的中文，不泄露底层内容。SSE 用已有 `sse_event()` 和 `streamChat()`：`meta` → `delta`（会诊在各段前插 `segment`）→ `done` 或 `error`；意外断流要结束等待并提示，不能多次收尾。
+- API 根路径 `/api/v1`，JSON、JWT Bearer、整数 ID、ISO 8601；上传 multipart、对话 SSE。错误 `detail` 用用户能理解的中文，不泄露底层内容。SSE 用已有 `sse_event()` 和 `streamChat()`：`meta` → `delta`（会诊在各段前插 `segment`）→ `done` 或 `error`；#58 在整轮提交后才发 done，明确错误不写历史；意外断流要结束等待并提示回查历史，不能多次收尾。
 
 ## 4. 源码地图和协作门禁
 
