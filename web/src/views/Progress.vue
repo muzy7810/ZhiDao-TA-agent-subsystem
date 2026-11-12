@@ -68,7 +68,7 @@
         <el-card class="source-upload" shadow="never"
           ><template #header
             ><div class="section-title">
-              <span>GitHub 实时进度感知</span
+              <span>从 GitHub 获取源码证据</span
               ><el-tag v-if="data?.repo_url" type="success" effect="plain"
                 >已绑定</el-tag
               >
@@ -176,13 +176,12 @@
               label="阶段"
               width="100"
             /><el-table-column
-              prop="progress_pct"
-              label="估计完成度%"
+              label="估计完成度"
               width="130"
-            /><el-table-column label="计划偏差" min-width="140"
+            ><template #default="{ row }">{{ row.progress_pct == null ? "待核对" : row.progress_pct + "%" }}</template></el-table-column><el-table-column label="计划偏差" min-width="140"
               ><template #default="{ row }">{{
                 row.metrics.schedule?.configured
-                  ? signed(row.metrics.schedule.gap_pct) + " pp"
+                  ? row.metrics.schedule.gap_pct == null ? "待核对" : signed(row.metrics.schedule.gap_pct) + " pp"
                   : "未设置工期"
               }}</template></el-table-column
             ><el-table-column label="操作" width="110" fixed="right"
@@ -256,7 +255,7 @@ const taskBaseline = (tasks) =>
         t.due_date || null,
       ]),
   );
-const timeline = computed(() => [...(data.value?.history || [])].reverse());
+const timeline = computed(() => (data.value?.history || []).filter(s => s.progress_pct != null).reverse());
 const x = (i) =>
   timeline.value.length < 2
     ? 400
@@ -343,6 +342,7 @@ async function upload() {
     form.append("file", file.value);
     const { data: archive } = await uploadArchive(team.value.id, form);
     uploaded = true;
+    data.value = { ...data.value, archive };
     await refreshProgress(team.value.id);
     const loaded = await load();
     file.value = null;
@@ -355,9 +355,13 @@ async function upload() {
       );
     else error.value = "源码与评估已保存，读取快照失败，请刷新页面重试";
   } catch (e) {
-    if (uploaded) await load();
+    if (uploaded) {
+      await load();
+      file.value = null;
+      if (fileInput.value) fileInput.value.value = "";
+    }
     error.value =
-      (uploaded ? "源码已保存，评估失败：" : "") + detail(e, "请重试");
+      (uploaded ? "源码已保存，请点击「重新评估已上传源码」，无需再次上传。原因：" : "") + detail(e, "请重试");
   } finally {
     busy.value = false;
   }

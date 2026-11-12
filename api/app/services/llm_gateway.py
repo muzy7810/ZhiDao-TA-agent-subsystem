@@ -1,4 +1,5 @@
 """LLM 网关：DeepSeek（OpenAI 兼容）。SSE 流式 + 非流式两种调用。"""
+import asyncio
 import ipaddress
 import json
 from typing import AsyncIterator
@@ -54,33 +55,46 @@ async def stream_chat(
         # Qwen3 等思考模型经 vLLM 部署时默认输出 <think> 段；本地模式显式关闭
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     try:
-        async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL) as client:
+        async with asyncio.timeout(settings.LLM_TIMEOUT), httpx.AsyncClient(
+            timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL
+        ) as client:
             async with client.stream(
                 "POST", f"{settings.DEEPSEEK_BASE_URL}/chat/completions", json=payload, headers=_headers()
             ) as resp:
-                if resp.status_code != 200:
-                    raise LLMError(f"LLM 服务返回 HTTP {resp.status_code}")
+                if resp.status_code != 200 or "text/event-stream" not in resp.headers.get("content-type", ""):
+                    raise LLMError("模型流式响应格式无效")
+                remaining = 24000
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    if chunk.get("usage") and usage_box is not None:
-                        usage_box["prompt_tokens"] = chunk["usage"].get("prompt_tokens")
-                        usage_box["completion_tokens"] = chunk["usage"].get("completion_tokens")
+                        return
+                    chunk = json.loads(data)
+                    if not isinstance(chunk, dict) or "error" in chunk:
+                        raise LLMError("模型返回错误事件")
+                    usage = chunk.get("usage")
+                    if isinstance(usage, dict) and usage_box is not None:
+                        for key in ("prompt_tokens", "completion_tokens"):
+                            value = usage.get(key)
+                            if type(value) is int and value >= 0:
+                                usage_box[key] = value
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
-                    content = (choices[0].get("delta") or {}).get("content")
+                    choice = choices[0]
+                    if choice.get("finish_reason") not in {None, "stop"}:
+                        raise LLMError("模型回复未完整结束")
+                    content = (choice.get("delta") or {}).get("content")
                     if content:
+                        if not isinstance(content, str) or len(content) > remaining:
+                            raise LLMError("模型回复超出限制")
+                        remaining -= len(content)
                         yield content
-    except httpx.HTTPError as e:
-        raise LLMError("模型连接失败或超时，请检查服务地址、端口和模型是否已加载") from e
+                raise LLMError("模型流缺少终止标记")
+    except (httpx.HTTPError, TimeoutError, ValueError, AttributeError, TypeError, KeyError, IndexError) as e:
+        raise LLMError("模型连接失败、超时或响应格式无效") from e
+
 
 
 async def chat_once(
@@ -96,14 +110,25 @@ async def chat_once(
     if settings.LLM_LOCAL:
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     try:
-        async with httpx.AsyncClient(timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL) as client:
-            resp = await client.post(
-                f"{settings.DEEPSEEK_BASE_URL}/chat/completions", json=payload, headers=_headers()
-            )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPError as e:
-        raise LLMError("模型连接失败或超时，请检查服务地址、端口和模型是否已加载") from e
-    usage = data.get("usage")
-    text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
-    return text or "", usage
+        async with asyncio.timeout(settings.LLM_TIMEOUT), httpx.AsyncClient(
+            timeout=settings.LLM_TIMEOUT, trust_env=not settings.LLM_LOCAL
+        ) as client:
+            async with client.stream(
+                "POST", f"{settings.DEEPSEEK_BASE_URL}/chat/completions", json=payload, headers=_headers()
+            ) as resp:
+                resp.raise_for_status()
+                raw = bytearray()
+                async for block in resp.aiter_bytes():
+                    if len(raw) + len(block) > 1024 * 1024:
+                        raise LLMError("模型响应超过限制")
+                    raw.extend(block)
+        data = json.loads(raw)
+        if "error" in data:
+            raise LLMError("模型返回错误")
+        text = data["choices"][0]["message"]["content"]
+        if not isinstance(text, str):
+            raise LLMError("模型回复不是文本")
+        usage = data.get("usage")
+        return text, usage if isinstance(usage, dict) else None
+    except (httpx.HTTPError, TimeoutError, ValueError, TypeError, KeyError, IndexError) as e:
+        raise LLMError("模型连接失败、超时或响应格式无效") from e

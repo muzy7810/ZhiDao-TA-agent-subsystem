@@ -19,15 +19,16 @@
     />
     <div class="snapshot-summary">
       <article>
-        <span>估计完成度</span
-        ><strong>{{ number(snapshot.progress_pct) }}<small>%</small></strong
+        <span>基于证据的进度估计</span
+        ><strong>{{ snapshot.progress_pct == null ? "待核对" : number(snapshot.progress_pct) }}<small v-if="snapshot.progress_pct != null">%</small></strong
         ><el-progress
-          :percentage="Number(snapshot.progress_pct) || 0"
+          v-if="snapshot.progress_pct != null"
+          :percentage="Number(snapshot.progress_pct)"
           :show-text="false"
         />
         <p>
           {{ snapshot.stage }} ·
-          {{ m.assessment_mode === "llm" ? "规则与模型融合" : "规则估算" }}
+          {{ m.assessment_mode === "llm" ? "规则与模型融合" : m.assessment_mode === "review" ? "核对源码" : "规则估算" }}
         </p>
       </article>
       <article>
@@ -48,7 +49,7 @@
         <span>与工期参考偏差</span
         ><strong :class="{ negative: schedule.gap_pct < -10 }"
           >{{ schedule.configured ? signed(schedule.gap_pct) : "—"
-          }}<small v-if="schedule.configured">pp</small></strong
+          }}<small v-if="schedule.gap_pct != null">pp</small></strong
         >
         <p>
           {{ schedule.status || "等待评估"
@@ -68,7 +69,7 @@
     </div>
     <p class="assessment-note">
       <el-icon><InfoFilled /></el-icon
-      >完成度为证据支持的估算；静态分析未运行代码、训练、测试或部署。时间流逝不增加完成度。
+      >这个百分比供核对进展使用，不是验收结果或成绩。静态分析未运行代码、训练、测试或部署。
     </p>
     <el-card shadow="never" class="snapshot-section"
       ><template #header
@@ -127,13 +128,13 @@
         ><div class="section-title">
           <span>评分与证据</span
           ><span class="caption">{{
-            m.assessment_mode === "llm" ? "模型已参与" : "模型未参与"
+            m.model ? "模型已参与" : "模型未参与"
           }}</span>
         </div></template
       >
       <div class="score-formula">
         <strong>{{
-          m.model
+          m.assessment_mode === "review" ? "暂不估计完成度" : m.model
             ? `规则 ${m.rule?.progress ?? "—"}% × 50% ＋ 模型 ${m.model.progress}% × 50%`
             : `本次采用规则层：${snapshot.progress_pct}%`
         }}</strong>

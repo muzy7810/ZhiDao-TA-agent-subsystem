@@ -31,8 +31,9 @@ def request(self, method, url, *args, **kwargs):
     return response
 TestClient.request = request
 ''', encoding="utf-8")
-env = {**os.environ, "API_TRACE_FILE": str(trace), "PYTHONPATH": str(folder), "PYTHONIOENCODING": "utf-8"}
-suites = ["smoke_api", "smoke_progress", "smoke_workflows", "smoke_roles", "smoke_guidance", "smoke_taskbooks", "smoke_adversarial"]
+env = {**os.environ, "APP_ENV": "test", "SCHEDULER_ENABLED": "false", "LLM_LOCAL": "false",
+       "SOURCE_ARCHIVE_DIR": str(folder / "archives"), "API_TRACE_FILE": str(trace), "PYTHONPATH": str(folder), "PYTHONIOENCODING": "utf-8"}
+suites = ["smoke_api", "smoke_progress", "smoke_workflows", "smoke_roles", "smoke_guidance", "smoke_taskbooks", "smoke_adversarial", "smoke_chat_turns"]
 for suite in suites:
     result = subprocess.run([sys.executable, "-X", "utf8", str(root / "api/scripts" / (suite + ".py"))],
                             cwd=root, env=env, capture_output=True, encoding="utf-8", errors="replace")

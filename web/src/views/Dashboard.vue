@@ -21,7 +21,7 @@
       <article>
         <span>需要关注</span
         ><strong>{{
-          teams.filter((t) => ["red", "yellow"].includes(t.health)).length
+          teams.filter((t) => ["red", "yellow", "review"].includes(t.health)).length
         }}</strong>
       </article>
       <article>
@@ -116,15 +116,15 @@ const visibleTeams = computed(() =>
         .includes(keyword.value.toLowerCase()) &&
       (!filter.value ||
         (filter.value === "attention"
-          ? ["red", "yellow"].includes(t.health)
+          ? ["red", "yellow", "review"].includes(t.health)
           : t.health === filter.value)),
   ),
 );
 const healthType = (h) =>
-  ({ green: "success", yellow: "warning", red: "danger", none: "info" })[h] ||
+  ({ green: "success", yellow: "warning", review: "warning", red: "danger", none: "info" })[h] ||
   "info";
 const healthLabel = (h) =>
-  ({ green: "估计较高", yellow: "需要关注", red: "估计较低", none: "未采集" })[
+  ({ green: "估计较高", yellow: "需要关注", review: "证据待核对", red: "估计较低", none: "未采集" })[
     h
   ] || h;
 const healthColor = (h) =>

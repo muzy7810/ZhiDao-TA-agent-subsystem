@@ -67,9 +67,6 @@ sample = ProgressSnapshot(id=99, progress_pct=40, snapshot_at=now - timedelta(da
 check("旧Git恰好3天失活", signals(sample, now=now)[0][0] == "no_activity")
 sample.snapshot_at += timedelta(seconds=1)
 check("不足3天不失活", not signals(sample, now=now))
-for commits in [9, 10]:
-    sample.metrics = {"commits_7d": commits, "markers": {"test": False}}
-    check("Git测试阈值" + str(commits), bool(signals(sample, now=now)) == (commits == 10))
 sample.metrics = {"commits_7d": 20}
 check("旧快照测试证据未知不误报", not signals(sample, now=now))
 archive = SourceArchive(id=9, uploaded_at=now - timedelta(days=3), features={"source_files": 1, "markers": {"test": False}})
@@ -78,6 +75,15 @@ sample.metrics = {"commits_7d": None}
 check("每日新快照不掩盖ZIP失活", {s[0] for s in signals(sample, archive, now)} == {"no_activity", "test_missing"})
 archive.features["markers"]["test"] = True
 check("有测试不报缺失", [s[0] for s in signals(sample, archive, now)] == ["no_activity"])
+fresh = SourceArchive(id=10, uploaded_at=now, features={"source_files": 1, "markers": {"test": False}})
+check("新 ZIP 只更新活跃度，不替换快照结构证据", not signals(sample, archive, now, activity_archive=fresh))
+git_snapshot = ProgressSnapshot(id=2, progress_pct=50, snapshot_at=now, metrics={
+    "source": "git", "source_files": 2, "commits_7d": 0, "markers": {"test": False}, "evidence": {},
+})
+check("Git 快照不借用 ZIP 标记或上传时间", [r[0] for r in signals(git_snapshot, archive, now)] == ["test_missing"])
+git_snapshot.metrics["evidence"]["tree_truncated"] = True
+check("结构扫描不完整不下缺失测试结论", not signals(git_snapshot, archive, now))
+
 with SessionLocal() as db:
     db.add(ProgressSnapshot(team_id=1, progress_pct=10, snapshot_at=(now - timedelta(days=3)).replace(tzinfo=None),
                             metrics={"commits_7d": 0}))

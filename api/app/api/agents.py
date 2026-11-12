@@ -1,14 +1,25 @@
+import logging
+from contextlib import aclosing
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_student_team
 from app.database import get_db
 from app.models import AgentPersona, ChatSession, User
 from app.schemas.chat import ChatIn
-from app.services.agent_runtime import run_chat, run_consult, sse_event
+from app.services.agent_runtime import (
+    FRIENDLY_LLM_ERROR,
+    ChatRejected,
+    run_chat,
+    run_consult,
+    sse_event,
+)
 from app.services.dispatch import assess
 from app.services.faq_matcher import match_confirmed
+from app.services.llm_gateway import LLMError
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
@@ -54,47 +65,19 @@ def chat(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "定向咨询与会诊不能同时使用")
 
     async def gen():
-        last_role = None
-        if body.session_id is not None:
-            session = db.get(ChatSession, body.session_id)
-            if not session or session.team_id != team.id or session.status == "archived":
-                yield sse_event("error", {"message": "会话不存在、已归档或不属于本组"})
-                return
-            last_role = session.last_role
-        enabled = {
-            p.role_code
-            for p in db.query(AgentPersona).filter_by(status="enabled")
-            if p.role_code != "dispatcher"
-        }
-        selected = consult_roles or ([forced] if forced else [])
-        if not consult_roles and match_confirmed(db, body.message) is not None:
-            yield sse_event(
-                "notice", {"reason": "已匹配审核后的常见问题，直接返回标准答案", "mismatch": False}
-            )
-            async for chunk in run_chat(db, user, team, body.message, body.session_id, forced):
-                yield chunk
-            return
-        decision = await assess(body.message, selected, enabled, last_role)
-        if not decision["roles"]:
-            yield sse_event("error", {"message": decision["reason"]})
-            return
-        yield sse_event("notice", decision)
-        roles = selected or decision["roles"]
-        if len(roles) > 1:
-            agen = run_consult(db, user, team, body.message, body.session_id, roles)
-        else:
-            # Run the existing single-role pipeline to preserve FAQ and history contracts.
-            agen = run_chat(
-                db,
-                user,
-                team,
-                body.message,
-                body.session_id,
-                roles[0],
-                source_override="forced" if selected else "auto",
-            )
-        async for chunk in agen:
-            yield chunk
+        try:
+            events = (run_consult(db, user, team, body.message, body.session_id, consult_roles)
+                      if consult_roles else run_chat(db, user, team, body.message, body.session_id, forced))
+            async with aclosing(events) as stream:
+                async for event in stream:
+                    yield event
+        except ChatRejected as exc:
+            db.rollback()
+            yield sse_event("error", {"message": str(exc)})
+        except (LLMError, SQLAlchemyError) as exc:
+            db.rollback()
+            logging.getLogger(__name__).warning("对话未完成：%s", type(exc).__name__)
+            yield sse_event("error", {"message": FRIENDLY_LLM_ERROR})
 
     return StreamingResponse(
         gen(),

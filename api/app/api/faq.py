@@ -27,15 +27,17 @@ def _faq_out(f: CommonQuestion) -> dict:
 
 def _get_managed_faq(db: Session, faq_id: int, user: User) -> CommonQuestion:
     """审核维护只针对已入库（confirmed/disabled）的 FAQ；候选走 confirm 接口。"""
-    faq = db.query(CommonQuestion).filter(CommonQuestion.id == faq_id, _candidate_scope(db, user)).first()
+    faq = db.query(CommonQuestion).filter(CommonQuestion.id == faq_id, _faq_scope(db, user)).first()
     if faq is None or faq.status == "candidate":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "FAQ 不存在")
     return faq
 
 
-def _candidate_scope(db, user):
+def _faq_scope(db, user):
     team_ids = [t.id for t in db.query(Team).filter(Team.ta_id == user.id).all()]
-    return (CommonQuestion.team_id.in_(team_ids)) | (CommonQuestion.team_id.is_(None))
+    return CommonQuestion.team_id.in_(team_ids) | (
+        CommonQuestion.team_id.is_(None) & (CommonQuestion.status != "candidate")
+    )
 
 
 @faq_router.get("")
@@ -65,12 +67,12 @@ def faq_stats(user: User = Depends(require_roles("ta", "teacher")), db: Session 
     """FAQ 统计（按角色分流）：
 
     - teacher：全局热点（频次排行 + 标签分布 + 总数），共性堵点视角
-    - ta：所带组跟进指标（候选待审数 + 今日入库数；FAQ 为全局共性沉淀，候选队列全组通用）
+    - ta：所带组跟进指标（候选待审数 + 今日入库数；仅已发布 FAQ 全局共享，原始候选仅所带组可见）
     """
     if user.role == "ta":
         team_ids = [t.id for t in db.query(Team).filter(Team.ta_id == user.id).all()]
         cand_q = db.query(CommonQuestion).filter(CommonQuestion.status == "candidate")
-        cand_q = cand_q.filter(_candidate_scope(db, user))
+        cand_q = cand_q.filter(_faq_scope(db, user))
         candidate_pending = cand_q.count()
         today_start = datetime.datetime.combine(datetime.date.today(), datetime.time.min)
         today_confirmed = (
@@ -108,7 +110,7 @@ def list_candidates(user: User = Depends(require_roles("ta")), db: Session = Dep
     """候选审核队列（按频次降序）。"""
     rows = (
         db.query(CommonQuestion)
-        .filter(CommonQuestion.status == "candidate", _candidate_scope(db, user))
+        .filter(CommonQuestion.status == "candidate", _faq_scope(db, user))
         .order_by(CommonQuestion.frequency.desc())
         .all()
     )
@@ -144,13 +146,14 @@ def confirm_faq(
     db: Session = Depends(get_db),
 ):
     """候选 FAQ 编辑标准问法与答案后入库。"""
-    faq = db.query(CommonQuestion).filter(CommonQuestion.id == faq_id, _candidate_scope(db, user)).first()
+    faq = db.query(CommonQuestion).filter(CommonQuestion.id == faq_id, _faq_scope(db, user)).first()
     if faq is None or faq.status != "candidate":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "候选 FAQ 不存在")
     faq.question = body.question
     faq.answer = body.answer
     faq.tags = body.tags
     faq.status = "confirmed"
+    faq.team_id = None
     db.commit()
     db.refresh(faq)
     return _faq_out(faq)

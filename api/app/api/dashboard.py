@@ -13,7 +13,7 @@ dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """组进度汇总：teacher 全量、ta 所带组，其他角色403。
 
-    health：green ≥60 / yellow 20-59 / red <20 / none 无快照（没有快照不等于落后）。
+    health：green ≥60 / yellow 20-59 / red <20 / review 待核对 / none 无快照（没有快照不等于落后）。
     """
     if user.role == "teacher":
         teams = db.query(Team).order_by(Team.team_no).all()
@@ -31,7 +31,9 @@ def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depend
             .first()
         )
         pct = float(snap.progress_pct) if snap is not None and snap.progress_pct is not None else None
-        if pct is None:
+        if snap and (snap.metrics or {}).get("evidence_alignment") == "mismatch":
+            health = "review"
+        elif pct is None:
             health = "none"
         elif pct >= 60:
             health = "green"

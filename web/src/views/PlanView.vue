@@ -37,6 +37,7 @@
         v-if="hasTeam === false && !metaError"
         description="尚未加入课题组，请联系教师完成教学编组"
       />
+      <el-alert v-if="generateError" :title="generateError" type="error" :closable="false" />
       <TaskRequests
         v-if="hasTeam"
         ref="requestPanel"
@@ -65,6 +66,8 @@
         title="还没有研究规划。组长可录入任务书后生成规划；组员也可提交新增任务申请。"
       />
       <div v-if="!current && !loading && hasTeam" class="empty-actions">
+        <RouterLink v-if="isLeader && !latestTaskBookId" class="el-button" to="/team"
+          >先录入任务书</RouterLink>
         <el-button type="primary" @click="openAdd('')">{{
           isLeader ? "创建第一个任务" : "申请新增第一个任务"
         }}</el-button>
@@ -322,7 +325,10 @@ async function loadMeta() {
   }
 }
 
+const generateError = ref("");
 async function onGenerate() {
+  if (generating.value) return;
+  generateError.value = "";
   const tip = current.value
     ? `将基于最新任务书重新生成规划（新版本 v${(versions.value[versions.value.length - 1]?.version || 0) + 1}），现有任务保留在旧版本中。继续？`
     : "将基于最新任务书生成研究规划，继续？";
@@ -342,7 +348,7 @@ async function onGenerate() {
     viewVersion.value = null;
     await loadPlan(false);
   } catch (e) {
-    ElMessage.error(detail(e, "生成失败"));
+    generateError.value = detail(e, "生成失败，请检查任务书后重试");
   } finally {
     generating.value = false;
   }

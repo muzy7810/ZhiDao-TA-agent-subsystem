@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # 指向独立 SQLite，不影响正式库
 _tmpdir = tempfile.mkdtemp(prefix="zd_smoke_")
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmpdir}/smoke.db"
-os.environ["DEEPSEEK_API_KEY"] = ""  # 置空占位：config 的 .env 自动加载用 setdefault，不会覆盖
+os.environ.update(APP_ENV="test", DEEPSEEK_API_KEY="", LLM_LOCAL="false", SCHEDULER_ENABLED="false")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -83,7 +83,13 @@ cases = {
 for q, expect in cases.items():
     check(f"L1 路由「{q[:12]}…」→ {expect}", l1_route(q) == expect, f"got {l1_route(q)}")
 
-print("\n[3] SSE 对话（无 Key 降级路径）")
+print("\n[3] SSE 对话（无模型失败、随后成功）")
+import app.services.agent_runtime as runtime  # noqa: E402
+
+
+async def offline_reply(messages, usage_box=None):
+    yield "隔离测试回复"
+
 r = client.post(
     "/api/v1/agent/chat", headers=H,
     json={"session_id": None, "message": "docker compose 怎么部署？", "role_code": None},
@@ -91,8 +97,16 @@ r = client.post(
 body = r.text
 check("SSE 返回 200", r.status_code == 200)
 check("包含 meta 路由事件", "event: meta" in body and '"role_code": "deploy"' in body.replace(" ", " ").replace("\n", ""))
-check("无 Key 错误话术面向用户（无技术细节）", "AI 助教暂时休息" in body and "DEEPSEEK_API_KEY" not in body)
-check("用户消息已落库（done 前有 error 降级）", "event: error" in body)
+check("无 Key 错误话术面向用户（无技术细节）", "本轮未保存" in body and "DEEPSEEK_API_KEY" not in body)
+check("失败单终态且不创建会话", body.count("event: error") == 1 and "event: done" not in body and
+      client.get("/api/v1/sessions", headers=H).json() == [])
+real_stream = runtime.stream_chat
+runtime.stream_chat = offline_reply
+try:
+    success = client.post("/api/v1/agent/chat", headers=H, json={"message": "docker compose 怎么部署？"})
+    check("成功 SSE 有 done", "event: done" in success.text)
+finally:
+    runtime.stream_chat = real_stream
 
 r = client.get("/api/v1/sessions", headers=H)
 check("会话出现在列表", r.status_code == 200 and len(r.json()) >= 1)
@@ -376,15 +390,13 @@ async def _counting_chat(messages, temperature=0.0, max_tokens=100):
 _lg.chat_once = _counting_chat
 import app.services.agent_runtime as _rt  # noqa: E402
 
-_rt.chat_once = _counting_chat
 _orig_stream = _rt.stream_chat
 _stream_calls = {"n": 0}
 
 
 async def _counting_stream(messages, usage_box=None, temperature=None, max_tokens=None):
     _stream_calls["n"] += 1
-    yield ""
-    return
+    yield "隔离测试回复"
 
 
 _rt.stream_chat = _counting_stream
@@ -440,7 +452,6 @@ r = client.post(
 check("助教审核候选入库", r.status_code == 200 and r.json()["status"] == "confirmed")
 
 _lg.chat_once = _orig_chat_once
-_rt.chat_once = _orig_chat_once
 _rt.stream_chat = _orig_stream
 
 r = client.post(

@@ -235,6 +235,8 @@
 
       <!-- 输入区 -->
       <div class="input-bar">
+        <el-alert v-if="turnError" :title="turnError" type="warning"
+          :closable="false" role="alert" />
         <label class="field-label" for="chat-message">你的问题</label>
         <div v-if="consultPicked.length" class="consult-tags">
           <el-tag
@@ -256,20 +258,23 @@
           type="textarea"
           :autosize="{ minRows: 2, maxRows: 6 }"
           placeholder="输入问题，Enter 发送 / Shift+Enter 换行"
-          :disabled="sending || !team"
-          @keydown.enter.exact.prevent="send"
+          :disabled="sending || msgLoading || !team"
+          maxlength="4000"
+          @keydown.enter.exact="onComposeEnter"
         />
         <el-button
           type="primary"
           class="send-btn"
           :loading="sending"
-          :disabled="!input.trim() || !team"
+          :disabled="!input.trim() || msgLoading || !team"
           @click="send"
         >
           {{ consultPicked.length > 1 ? "发起会诊" : "发送" }}
         </el-button>
+        <el-button v-if="sending" @click="activeTurn?.abort()">停止等待</el-button>
         <p class="input-hint">
-          AI回答需结合项目实际核实。Enter发送，Shift+Enter换行。
+          对话由本组共享；较长问题的原文可能进入本组助教的 FAQ 候选，请勿输入个人隐私或密钥。
+          AI 建议需核实。Enter 发送，Shift+Enter 换行。
         </p>
       </div>
     </el-main>
@@ -278,19 +283,23 @@
 
 <script setup>
 import { formatTime } from "../utils/time";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessage } from "element-plus";
 import { Search } from "@element-plus/icons-vue";
 import MarkdownIt from "markdown-it";
 import hljs from "highlight.js/lib/common";
 import { nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import { api, detail } from "../api";
-import { workflows } from "../api/workflows";
 import { streamChat } from "../api/chat";
 
 const sessionPanel = ref(false),
   rolesExpanded = ref(false),
   loadError = ref("");
-onUnmounted(() => clearTimeout(searchTimer));
+onUnmounted(() => {
+  clearTimeout(searchTimer);
+  const pending = activeTurn;
+  activeTurn = null;
+  pending?.abort();
+});
 const team = ref(null);
 const personas = ref([]);
 const sessions = ref([]);
@@ -305,12 +314,15 @@ const consultPicked = ref([]);
 const searchKw = ref("");
 const dispatchNotice = ref("");
 let searchTimer = null;
+let activeTurn = null;
+const turnError = ref("");
 
 const ROUTE_DESC = {
   forced: "定向咨询",
   l1: "规则路由",
   l3: "AI 路由",
   keep: "上下文延续",
+  clarify: "补充问题",
   fallback: "默认角色",
   faq: "常见问题库命中",
   consult: "多角色会诊",
@@ -384,6 +396,7 @@ function newChat() {
   dispatchNotice.value = "";
   consultPicked.value = [];
   messages.value = [];
+  turnError.value = "";
 }
 
 async function openSession(id) {
@@ -392,6 +405,7 @@ async function openSession(id) {
   msgLoading.value = true;
   try {
     const { data } = await api.getMessages(id);
+    turnError.value = "";
     currentSessionId.value = id;
     messages.value = data.map((m) => ({
       sender: m.sender === "user" ? "user" : "agent",
@@ -449,52 +463,28 @@ function pickRole(p) {
   else consultPicked.value.push(p);
 }
 
+function onComposeEnter(event) {
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  send();
+}
+
 async function send() {
   const text = input.value.trim();
-  if (!text || sending.value || !team.value) return;
-  sending.value = true;
-  let selected = consultPicked.value.map((p) => p.role_code);
-  try {
-    if (selected.length) {
-      const { data } = await workflows.dispatch({
-        message: text,
-        session_id: currentSessionId.value,
-        role_code: selected.length === 1 ? selected[0] : null,
-        consult_roles: selected.length > 1 ? selected : [],
-      });
-      dispatchNotice.value = data.reason;
-      if (data.mismatch) {
-        try {
-          await ElMessageBox.confirm(
-            data.reason + "。当前选择可能不匹配，是否使用推荐角色？",
-            "角色匹配提醒",
-            {
-              confirmButtonText: "使用推荐角色",
-              cancelButtonText: "保留我的选择",
-              distinguishCancelAndClose: true,
-            },
-          );
-          selected = data.roles;
-        } catch (action) {
-          if (action === "close") {
-            sending.value = false;
-            return;
-          }
-        }
-      }
-    }
-  } catch (e) {
-    sending.value = false;
-    ElMessage.error(detail(e, "角色判断失败，请重试"));
-    return;
-  }
-  const consultRoles = selected.length > 1 ? selected : null;
+  if (!text || sending.value || msgLoading.value || !team.value) return;
+  const selected = consultPicked.value.map((p) => p.role_code);
+  const consultRoles = selected.length > 1 ? selected : [];
+  const controller = new AbortController();
+  const base = messages.value.slice();
+  const timeout = setTimeout(() => controller.abort(), 330000);
+  activeTurn = controller;
+  turnError.value = "";
   input.value = "";
   sending.value = true;
   messages.value.push({ sender: "user", content: text });
   // 单轮/定向：预建气泡；会诊：由 segment 事件逐段建气泡
   let cur = null;
-  if (!consultRoles) {
+  if (!consultRoles.length) {
     cur = reactive({
       sender: "agent",
       content: "",
@@ -507,12 +497,12 @@ async function send() {
   }
   scrollBottom();
 
-  streamChat(
+  await streamChat(
     {
       session_id: currentSessionId.value,
       message: text,
       role_code: selected.length === 1 ? selected[0] : null,
-      consult_roles: consultRoles ?? [],
+      consult_roles: consultRoles,
     },
     {
       onNotice(m) {
@@ -524,7 +514,6 @@ async function send() {
           messages.value = messages.value.filter((x) => x !== cur);
           cur = null;
         }
-        currentSessionId.value = m.session_id;
         if (cur && m.route.source !== "consult") {
           cur.role_code = m.route.role_code;
           cur.role_name = m.route.role_name;
@@ -559,23 +548,27 @@ async function send() {
         cur.content += t;
         scrollBottom();
       },
-      onDone() {
+      onDone(result) {
+        if (activeTurn !== controller) return;
+        currentSessionId.value = result.session_id;
         if (cur) cur.streaming = false;
         sending.value = false;
         consultPicked.value = [];
         refreshSessions();
       },
       onError(msg) {
-        if (cur) {
-          cur.streaming = false;
-          cur.error = msg;
-        } else {
-          messages.value.push({ sender: "agent", content: "", error: msg });
-        }
+        if (activeTurn !== controller) return;
+        messages.value = base;
+        input.value = text;
+        turnError.value = msg;
         sending.value = false;
+        refreshSessions();
       },
     },
+    { signal: controller.signal },
   );
+  clearTimeout(timeout);
+  if (activeTurn === controller) activeTurn = null;
 }
 
 onMounted(loadData);
