@@ -27,16 +27,12 @@
           <div class="snapshot-heading">
           <el-tag :type="historical ? 'info' : 'success'">{{ historical ? "历史快照" : "最新快照" }}</el-tag>
           <el-button v-if="historical" @click="selected = data.history[0].id">回到最新快照</el-button>
-          <el-select
-            v-model="selected"
-            aria-label="选择快照"
-            style="width: min(100%, 440px)"
-            ><el-option
-              v-for="s in data.history"
-              :key="s.id"
-              :value="s.id"
-              :label="`${time(s.snapshot_at)} · ${s.progress_pct == null || s.metrics?.assessment_mode === &quot;rule_fallback&quot; ? &quot;待核对&quot; : s.progress_pct + &quot;%&quot;} · ${s.stage}`"
-          /></el-select>
+          <label class="snapshot-choice">
+            <span>选择快照</span>
+            <select v-model.number="selected">
+              <option v-for="s in data.history" :key="s.id" :value="s.id">{{ snapshotLabel(s) }}</option>
+            </select>
+          </label>
           </div>
           <el-alert
             v-if="isEvidenceMismatch"
@@ -133,7 +129,13 @@ const status = {
   done: "已完成（自报）",
   blocked: "受阻",
 };
-const time = formatTime;
+function snapshotLabel(s) {
+  const metrics = s.metrics || {};
+  const source = { zip: "ZIP", git: "GitHub" }[metrics.source] || "来源未记录";
+  const version = metrics.evidence?.taskbook?.version;
+  const taskbook = version ? "任务书 v" + version : "任务书版本未记录";
+  return [s.id === data.value.history[0]?.id ? "最新" : "历史", "#" + s.id, source, taskbook, formatTime(s.snapshot_at)].join(" · ");
+}
 let request = 0;
 async function load() {
   const id = ++request;
@@ -159,5 +161,7 @@ watch(() => route.params.teamId, load, { immediate: true });
 <style scoped>
 .review-callout { margin: 16px 0; }
 .snapshot-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.snapshot-choice { display: grid; gap: 4px; min-width: 0; width: min(100%, 470px); font-size: 13px; }
+.snapshot-choice select { width: 100%; min-height: 42px; padding: 6px 8px; border: 1px solid var(--ui-border); border-radius: 6px; background: white; color: inherit; font: inherit; }
 .review-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0; }
 </style>

@@ -69,34 +69,26 @@
       <el-button v-if="teams.length" @click="clearFilters">清除筛选</el-button>
       <RouterLink v-else-if="!isTa" class="el-button el-button--primary" to="/admin/manage">去教学编组</RouterLink>
     </el-empty>
-    <div class="team-grid">
-      <el-card v-for="t in visibleTeams" :key="t.id" shadow="never">
-        <div class="tc-head">
-          <span>{{ t.team_no }}</span>
-          <el-tag :type="healthType(t.health)">{{ healthLabel(t.health) }}</el-tag>
+    <ul class="teaching-list" aria-label="课题组列表">
+      <li v-for="t in visibleTeams" :key="t.id" class="teaching-row">
+        <div class="teaching-team">
+          <div class="teaching-id"><strong>{{ t.team_no }}</strong><span>{{ t.member_count }} 人 · 助教 {{ t.ta_name || "未指定" }}</span></div>
+          <h3><RouterLink :to="'/admin/teams/' + t.id">{{ t.name }}</RouterLink></h3>
+          <span class="teaching-date">{{ t.snapshot_at ? "最近评估 " + fmtTime(t.snapshot_at) : "尚未生成快照" }}</span>
         </div>
-        <h3>{{ t.name }}</h3>
-        <div v-if="t.open_risk_count" class="risk-row">
-          <el-tag :type="t.high_risk_count ? 'danger' : 'warning'">
+        <div class="teaching-status">
+          <el-tag :type="healthType(t.health)" effect="plain">{{ healthLabel(t.health) }}</el-tag>
+          <span v-if="t.progress_pct != null" class="teaching-estimate">参考估计 {{ t.progress_pct }}%</span>
+          <span v-if="t.open_risk_count" class="teaching-risk">
             {{ t.open_risk_count }} 条待跟进风险线索<span v-if="t.high_risk_count"> · {{ t.high_risk_count }} 条高优先</span>
-          </el-tag>
-          <RouterLink :to="{ path: '/admin/risks', query: { team_id: t.id } }">查看该组风险</RouterLink>
+          </span>
         </div>
-        <el-progress
-          v-if="t.progress_pct != null"
-          :percentage="t.progress_pct"
-          :color="healthColor(t.health)"
-          aria-label="静态进度估计"
-        />
-        <p>成员 {{ t.member_count }} 人 · 指导助教：{{ t.ta_name || "未指定" }}</p>
-        <p>{{ t.snapshot_at ? "最新快照：" + fmtTime(t.snapshot_at) : "尚未生成快照" }}</p>
-        <p class="team-action" v-if="t.health === 'review'">先对照任务书和源码，核对要求是否已有实现和运行证据。</p>
-        <p class="team-action" v-else-if="t.health === 'none'">引导学生先完成任务书与规划，再提交源码。</p>
-        <RouterLink :to="'/admin/teams/' + t.id">
-          {{ t.health === 'review' ? '核对证据与跟进 →' : '查看任务书、规划与进度依据 →' }}
-        </RouterLink>
-      </el-card>
-    </div>
+        <div class="teaching-actions">
+          <RouterLink v-if="t.open_risk_count" class="el-button el-button--primary" :to="{ path: '/admin/risks', query: { team_id: t.id } }">查看该组风险</RouterLink>
+          <RouterLink class="el-button" :to="'/admin/teams/' + t.id">{{ t.health === 'review' ? '核对证据与跟进 →' : '查看项目资料' }}</RouterLink>
+        </div>
+      </li>
+    </ul>
   </section>
 </template>
 
@@ -130,7 +122,6 @@ const visibleTeams = computed(() => teams.value
 const healthType = (h) => ({ green: "success", yellow: "warning", review: "warning", red: "info" })[h] || "info";
 const healthLabel = (h) =>
   ({ green: "估计较高", yellow: "估计偏低", review: "证据待核对", red: "估计较低", none: "未采集" })[h] || h;
-const healthColor = (h) => ({ green: "#16a34a", yellow: "#d97706", red: "#64748b" })[h];
 const fmtTime = formatTime;
 function clearFilters() {
   filter.value = "";
@@ -165,4 +156,17 @@ onMounted(load);
 .queue-link { text-align: left; padding: 0; border: 0; background: none; color: var(--ui-primary); cursor: pointer; font: inherit; }
 .risk-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .risk-row .el-tag { max-width: 100%; height: auto; white-space: normal; line-height: 1.4; }
+ .teaching-list { list-style: none; margin: 16px 0 0; padding: 0; border: 1px solid #dfe6f0; border-radius: 12px; background: white; }
+.teaching-list:empty { display: none; }
+.teaching-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 16px 20px; }
+.teaching-row + .teaching-row { border-top: 1px solid #e5edf5; }
+.teaching-team, .teaching-status { display: grid; justify-items: start; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.teaching-id { display: flex; flex-wrap: wrap; gap: 8px; }
+.teaching-team h3 { margin: 0; font-size: 16px; }
+.teaching-id span, .teaching-date, .teaching-estimate { color: var(--ui-secondary); font-size: 13px; }
+.teaching-risk { color: #92400e; font-size: 13px; font-weight: 600; }
+.teaching-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.teaching-actions .el-button { margin: 0; }
+@media (max-width: 1080px) { .teaching-actions { grid-column: 1 / -1; } .teaching-row { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; } }
+@media (max-width: 560px) { .teaching-row { padding: 14px; grid-template-columns: 1fr; } .teaching-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } }
 </style>

@@ -188,6 +188,8 @@
         ref="msgBox"
         aria-label="会话消息"
         :aria-busy="sending"
+        tabindex="0"
+        @scroll.passive="trackReadingPosition"
       >
         <div v-if="pageLoading || msgLoading" class="msg-skeleton">
           <el-skeleton
@@ -237,6 +239,9 @@
         </div>
       </div>
 
+      <button v-if="!followLatest && messages.length" class="jump-latest" type="button" @click="scrollBottom(true)">
+        回到最新消息 ↓
+      </button>
       <!-- 输入区 -->
       <div class="input-bar">
         <el-alert v-if="turnError" :title="turnError" type="warning"
@@ -328,6 +333,7 @@ let mounted = true;
 const route = useRoute();
 const sending = ref(false);
 const msgBox = ref(null);
+const followLatest = ref(true);
 const pageLoading = ref(false);
 const msgLoading = ref(false);
 const consultPicked = ref([]);
@@ -410,10 +416,16 @@ const messageRow = (m) => ({
   role_name: m.role_name,
   route_source: m.route_source,
 });
-const scrollBottom = () =>
+function trackReadingPosition() {
+  const box = msgBox.value;
+  if (box) followLatest.value = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+}
+function scrollBottom(force = false) {
+  if (force) followLatest.value = true;
   nextTick(() => {
-    if (msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight;
+    if (followLatest.value && msgBox.value) msgBox.value.scrollTop = msgBox.value.scrollHeight;
   });
+}
 
 async function loadData() {
   pageLoading.value = true;
@@ -468,7 +480,7 @@ async function openSession(id) {
     currentSessionId.value = id;
     messages.value = data.map(messageRow);
     retryTurn.value = null;
-    scrollBottom();
+    scrollBottom(true);
   } catch (e) {
     ElMessage.error(detail(e, "会话历史加载失败"));
   } finally {
@@ -554,6 +566,8 @@ function clearReceipt(key) {
 
 async function recoverReceipt() {
   const key = unconfirmedReceipt.value;
+  const matchesDraft = retryMatches.value && retryTurn.value?.key === key;
+  const draft = input.value;
   if (!key || checkingReceipt.value || sending.value) return;
   checkingReceipt.value = true;
   try {
@@ -562,12 +576,14 @@ async function recoverReceipt() {
     if (!mounted || unconfirmedReceipt.value !== key) return;
     currentSessionId.value = receipt.session_id;
     messages.value = data.map(messageRow);
+    if (matchesDraft && input.value === draft) input.value = "";
     retryTurn.value = null;
     consultPicked.value = [];
     turnError.value = "";
     receiptStatus.value = "已找回保存的回复";
+    refreshSessions();
     clearReceipt(key);
-    scrollBottom();
+    scrollBottom(true);
   } catch (e) {
     if (!mounted) return;
     receiptStatus.value = e.response?.status === 404
@@ -609,7 +625,7 @@ async function send() {
     });
     messages.value.push(cur);
   }
-  scrollBottom();
+  scrollBottom(true);
 
   let recoveredSessionId = null;
   await streamChat(
@@ -676,7 +692,9 @@ async function send() {
         if (activeTurn !== controller) return;
         messages.value = base;
         input.value = text;
-        turnError.value = msg;
+        turnError.value = msg === "这次提问仍在处理，请稍后恢复或重试。"
+          ? "服务端仍在处理这条问题。请稍后点「查看上一条发送结果」；如果仍未找到，再点「恢复或重试」。"
+          : msg;
         sending.value = false;
         refreshSessions();
       },
@@ -696,7 +714,7 @@ async function send() {
       turnError.value = "";
       clearReceipt(requestKey);
       ElMessage.success("已找回保存的回复");
-      scrollBottom();
+      scrollBottom(true);
     } catch {
       if (activeTurn !== controller) return;
       messages.value = base;
@@ -938,6 +956,7 @@ onMounted(loadData);
 .content :deep(code) {
   font-size: 13px;
 }
+.jump-latest { align-self: center; margin: 4px; padding: 6px 14px; border: 1px solid var(--ui-primary-border); border-radius: 99px; color: var(--ui-primary); background: var(--ui-surface); font: inherit; cursor: pointer; }
 .typing {
   color: var(--ui-muted);
 }

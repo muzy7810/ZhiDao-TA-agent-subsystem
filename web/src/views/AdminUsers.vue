@@ -30,9 +30,8 @@
       <el-button @click="search">查询</el-button>
       <el-button type="primary" @click="edit()">创建账号</el-button>
       <RouterLink class="el-button" to="/admin/users/import">从表格导入账号</RouterLink>
-      <router-link to="/admin/users/import">批量导入账号</router-link>
     </div>
-    <el-table :data="items">
+    <el-table class="account-table" :data="items">
       <el-table-column prop="username" label="账号" min-width="130" />
       <el-table-column prop="real_name" label="姓名" min-width="100" />
       <el-table-column label="角色" width="90"
@@ -60,6 +59,19 @@
         </template></el-table-column
       >
     </el-table>
+
+    <ul class="account-cards" aria-label="平台账号">
+      <li v-for="row in items" :key="row.id">
+        <div class="account-card-heading"><strong>{{ row.real_name || row.username }}</strong><el-tag :type="row.status === 'active' ? 'success' : 'info'" effect="plain">{{ row.status === 'active' ? '正常' : '已停用' }}</el-tag></div>
+        <p>{{ row.username }} · {{ roles[row.role] }}</p>
+        <div class="account-actions">
+          <el-button @click="edit(row)">编辑</el-button>
+          <el-button :disabled="row.id === auth.user?.id" @click="toggle(row)">{{ row.status === 'active' ? '停用' : '启用' }}</el-button>
+          <el-button @click="openReset(row)">{{ row.id === auth.user?.id ? '修改密码' : '重置密码' }}</el-button>
+        </div>
+      </li>
+    </ul>
+    <el-empty v-if="!loading && !items.length" class="account-empty" description="没有符合条件的账号" />
 
     <el-pagination
       v-model:current-page="page"
@@ -274,3 +286,18 @@ async function reset() {
 }
 load();
 </script>
+
+
+<style scoped>
+.account-cards, .account-empty { display: none; }
+@media (max-width: 720px) {
+  .account-table { display: none; }
+  .account-cards { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .account-cards li { background: white; border: 1px solid var(--ui-border); border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
+  .account-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .account-cards p { margin: 5px 0 10px; color: var(--ui-secondary); font-size: 13px; }
+  .account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .account-actions .el-button { margin: 0; }
+  .account-empty { display: flex; }
+}
+</style>
