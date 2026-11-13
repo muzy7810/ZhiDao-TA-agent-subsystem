@@ -23,7 +23,7 @@ def check(name, condition):
     print("PASS", name)
 
 
-for baseline in ["0004", "0005", "0003", "0006", "0008", "0009"]:
+for baseline in ["0004", "0005", "0003", "0006", "0008", "0009", "0010"]:
     schema = "zd_migration_" + uuid.uuid4().hex
     assert schema.startswith("zd_migration_") and schema.isidentifier()
     scoped_url = url.update_query_dict({"options": "-csearch_path=" + schema})
@@ -44,11 +44,12 @@ for baseline in ["0004", "0005", "0003", "0006", "0008", "0009"]:
         migrate("upgrade", "head")
         check("PG新库19表", len(inspect(scoped).get_table_names()) == 20)  # 含alembic_version
         migrate("downgrade", baseline)
-        check("PG回滚移除对话回执", not inspect(scoped).has_table("chat_turn_receipt"))
+        check("PG对话回执表符合目标版本", inspect(scoped).has_table("chat_turn_receipt") == (baseline == "0010"))
+        check("PG回滚移除进度回执", "request_key" not in {c["name"] for c in inspect(scoped).get_columns("progress_snapshot")})
         with scoped.begin() as conn:
             conn.execute(text('INSERT INTO "user" (username,password_hash,real_name,role,status,must_change_password) '
                               "VALUES ('preserved','synthetic','迁移保留记录','student','active',false)"))
-            if baseline == "0009":
+            if baseline in {"0009", "0010"}:
                 conn.execute(text("INSERT INTO team (team_no,name) VALUES ('Glegacy','legacy course project')"))
                 conn.execute(text('INSERT INTO chat_session (team_id,user_id,title,status) '
                                   'SELECT t.id,u.id,\'legacy chat\',\'active\' FROM team t CROSS JOIN "user" u '
@@ -57,11 +58,11 @@ for baseline in ["0004", "0005", "0003", "0006", "0008", "0009"]:
                                   "SELECT id,'user','legacy question' FROM chat_session WHERE title='legacy chat'"))
         migrate("upgrade", "head")
         with scoped.connect() as conn:
-            if baseline == "0009":
+            if baseline in {"0009", "0010"}:
                 check("PG 保留既有会话正文", conn.scalar(text(
                     "SELECT count(*) FROM chat_message WHERE content='legacy question'")) == 1)
             check("PG数据保留 " + baseline, conn.scalar(text('SELECT count(*) FROM "user" WHERE username=\'preserved\'')) == 1)
-            check("PG唯一head " + baseline, conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0010"])
+            check("PG唯一head " + baseline, conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["0011"])
         check("PG列合并完整 " + baseline, {"auth_version", "username"} <= {c["name"] for c in inspect(scoped).get_columns("user")})
         check("PG进度工期完整 " + baseline, {"project_start_date", "project_total_days"} <= {c["name"] for c in inspect(scoped).get_columns("team")})
     finally:

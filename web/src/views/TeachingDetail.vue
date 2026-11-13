@@ -35,7 +35,7 @@
               v-for="s in data.history"
               :key="s.id"
               :value="s.id"
-              :label="`${time(s.snapshot_at)} · ${s.progress_pct == null ? &quot;待核对&quot; : s.progress_pct + &quot;%&quot;} · ${s.stage}`"
+              :label="`${time(s.snapshot_at)} · ${s.progress_pct == null || s.metrics?.assessment_mode === &quot;rule_fallback&quot; ? &quot;待核对&quot; : s.progress_pct + &quot;%&quot;} · ${s.stage}`"
           /></el-select>
           </div>
           <el-alert

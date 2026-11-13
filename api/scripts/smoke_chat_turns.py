@@ -216,6 +216,12 @@ with patch.object(llm_gateway.httpx, "AsyncClient", lambda **kw: real_client(
     check("恢复不会新增会话或重复写消息", [row["content"] for row in history(recovered_id)] ==
           [question, "已经保存的回复"] and
           len([s for s in client.get("/api/v1/sessions", headers=h).json() if s["title"] == question]) == 1)
+    receipt_path = f"/api/v1/agent/chat/receipts/{key}"
+    mine = client.get(receipt_path, headers=h)
+    check("已提交的回执可通过只读接口对账", mine.status_code == 200 and mine.json() == {"session_id": recovered_id}
+          and len(requests) == called)
+    check("回执查询不泄露给同组或其他组", all(
+        client.get(receipt_path, headers=other).status_code == 404 for other in (member, foreign)))
     collision = client.post("/api/v1/agent/chat", headers=h,
                             json={"message": "更改过的问题", "request_key": str(key), "role_code": "backend"})
     check("请求键不能用于改变后的问题", collision.status_code == 409 and len(requests) == called)

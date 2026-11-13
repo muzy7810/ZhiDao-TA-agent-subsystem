@@ -179,7 +179,7 @@ def build_graph(chat_once):
                                                "acceptance": "确认并选用对应任务书的源码，再重新评估", "source": "证据核对"}],
                                "warning": "本次源码可能与任务书不符，暂不估计完成度；请人工核对后重新分析。"}}
         pct = round((rule["progress"] + judgement["progress"]) / 2, 2) if judgement else rule["progress"]
-        schedule = schedule_status(state["start"], state["total"], state["now"], pct)
+        schedule = schedule_status(state["start"], state["total"], state["now"], pct if judgement else None)
         steps = suggestions(state["tasks"], state["features"], schedule)
         if judgement:
             steps += [{"priority": "建议", "action": s[:1000], "basis": "模型依据本次材料生成，需人工确认",

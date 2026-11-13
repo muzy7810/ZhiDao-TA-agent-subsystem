@@ -252,6 +252,7 @@ def collect_repo_features(repo_url: str) -> dict:
         repo_path = os.path.join(workdir, "repo")
         _clone(repo_url, repo_path)
         _checkout(repo_path)
+        git_tree = _run_git(repo_path, "rev-parse", "HEAD^{tree}").strip()
         commits_7d, recent_commits = _commit_stats(repo_path)
         loc_add, loc_del = _numstat(repo_path)
         structure = _structure(repo_path)
@@ -270,6 +271,7 @@ def collect_repo_features(repo_url: str) -> dict:
             "loc_add": loc_add,
             "loc_del": loc_del,
             "recent_commits": recent_commits,
+            "git_tree": git_tree,
         }
     except (OSError, subprocess.SubprocessError):
         raise RuntimeError("Git 分析未完成，请稍后重试或改用 ZIP") from None

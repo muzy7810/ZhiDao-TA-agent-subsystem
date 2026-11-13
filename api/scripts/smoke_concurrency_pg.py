@@ -102,6 +102,22 @@ with SessionLocal() as db:
     check('并发相同源码只保留一个版本', db.query(SourceArchive).count() == 1)
 
 
+assessment_key = str(uuid4())
+assessment_body = {"source": "zip", "request_key": assessment_key}
+responses = compete(lambda _: c.post('/api/v1/progress/1/refresh', headers=leader, json=assessment_body))
+check("PG 评估并发只成功或明确繁忙", all(r.status_code in (200, 409) for r in responses)
+      and any(r.status_code == 200 for r in responses))
+replayed = c.post('/api/v1/progress/1/refresh', headers=leader, json=assessment_body)
+check("PG 评估重试复用同一快照", replayed.status_code == 200 and
+      {r.json()['id'] for r in responses if r.status_code == 200} == {replayed.json()['id']})
+with SessionLocal() as db:
+    check("PG 评估并发只写一份持久快照", db.query(ProgressSnapshot).filter_by(request_key=assessment_key).count() == 1)
+mine = c.get('/api/v1/progress/1', headers=leader, params={'request_key': assessment_key})
+other = c.get('/api/v1/progress/1', headers=member, params={'request_key': assessment_key})
+check("PG 回执仅发起者可以对账", mine.json()["requested_snapshot"]["id"] == replayed.json()["id"]
+      and other.json()["requested_snapshot"] is None)
+
+
 async def no_model(*args, **kwargs):
     raise ValueError('offline test')
 

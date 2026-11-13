@@ -1,5 +1,6 @@
 from datetime import date
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, StrictInt, model_validator
 
@@ -21,3 +22,4 @@ class RepoIn(BaseModel):
 
 class RefreshIn(BaseModel):
     source: Literal["zip", "git"] = "zip"
+    request_key: UUID | None = None

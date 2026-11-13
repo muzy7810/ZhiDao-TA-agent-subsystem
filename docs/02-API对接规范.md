@@ -205,3 +205,10 @@ POST /plan/generate新增mode=ai|auto|taskbook，默认ai保持旧契约；网�
 - 对话模型只接收本组项目名称、匿名角色技能、任务书/规划存在与对应状态及组内任务状态计数作为背景，任务书和任务正文不主动加入背景；组内状态不作为功能验收证据。
 - `GET /dashboard/teams` 另返回 `open_risk_count`（待处理风险数）及 `high_risk_count`（其中高风险数），受原有角色/组范围限制；这两个字段与静态 `progress_pct` 是独立含义。`GET /risks` 先按风险级别、同级按最新在前。
 - `GET /notifications` 支持正整数 `notification_id` 精确过滤，仍须通过原有列表权限。教师/助教可读授权范围的 `team_no/team_name` 和固定收件记录汇总 `recipients/read_count`（无个人阅读名单）；学生只读自己的收件记录，`current_team` 表示当前组，原组历史仅保留已收正文和来源，不回显该组当前名称，也不提供前往原组的操作。
+
+## 2026-11-13 第三轮独立复验后契约
+
+- `GET /agent/chat/receipts/{request_key}`：只读查询当前学生、当前组已提交回执，返回 `{session_id}`；未提交、同组他人或其他组一律 404，不触发模型调用。正文仍用原会话接口按组读取。浏览器仅在同标签页会话存储中留最近未确认的 UUID，不保存未提交的提问正文。
+- `POST /progress/{team_id}/refresh` 可选 `request_key`（UUID）；按组和发起者复用原快照，即便有更新的快照；同键换 ZIP/Git 返回 409，并发繁忙可用同键重试。`GET /progress/{team_id}?request_key=…` 返回当前账号的 `requested_snapshot` 或 null，与本组最新 `current` 独立。
+- 旧规划的直接编辑、删除、批量及未处理删除申请的通过返回 409；申请仍可驳回、当前规划仍可正常写。用同组旧任务书新建规划返回 409，跨组或不存在的资源仍 404。
+- `assessment_mode=rule_fallback` 的快照可保留原规则值和源码结构依据；新结果不计算工期偏差，`GET /dashboard/teams` 返回 `health=review`、`progress_pct=null`，扫描不会据此新建低进度高风险。测试结构、源码活动是独立线索。同一已处置的测试结构证据不因重复扫描或同一归档重评而重开；新证据仍可出现。旧风险与快照不回写。
