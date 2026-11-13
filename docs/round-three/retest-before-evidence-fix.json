@@ -1,0 +1,375 @@
+{
+  "baseURL": "http://127.0.0.1:15233",
+  "locked": [
+    "Same-team historical edit/bulk/delete/stale delete approval must be rejected, without modifying tasks or finalizing approval; explicit rejection and current-plan status update remain possible.",
+    "Cross-team task access must be 404. New plan generation using a stale book must be rejected.",
+    "A resolved risk does not reopen on an unchanged snapshot. Newly uploaded and scanned distinct evidence can produce a fresh warning."
+  ],
+  "assertions": {
+    "history": true,
+    "noMutation": true,
+    "negative": true,
+    "current": true,
+    "unchangedSnapshot": true,
+    "newEvidence": true
+  },
+  "evidence": {
+    "history": {
+      "first": {
+        "id": 1,
+        "version": 1,
+        "task_book_id": 1,
+        "generation_note": "",
+        "generated_by": "taskbook",
+        "created_at": "2026-11-12T16:57:00",
+        "tasks": [
+          {
+            "id": 1,
+            "milestone": "W1",
+            "title": "设计借阅记录",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-14",
+            "sort_order": 1
+          },
+          {
+            "id": 2,
+            "milestone": "W1",
+            "title": "增加馆藏校验",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-15",
+            "sort_order": 2
+          },
+          {
+            "id": 3,
+            "milestone": "W1",
+            "title": "验证重复请求",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-16",
+            "sort_order": 3
+          }
+        ]
+      },
+      "next": {
+        "id": 2,
+        "version": 2,
+        "task_book_id": 2,
+        "generation_note": "",
+        "generated_by": "taskbook",
+        "created_at": "2026-11-12T16:57:00",
+        "tasks": [
+          {
+            "id": 4,
+            "milestone": "W1",
+            "title": "记录到期时间",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-14",
+            "sort_order": 1
+          },
+          {
+            "id": 5,
+            "milestone": "W1",
+            "title": "核对预约资格",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-15",
+            "sort_order": 2
+          },
+          {
+            "id": 6,
+            "milestone": "W1",
+            "title": "加入提醒回执",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-16",
+            "sort_order": 3
+          }
+        ]
+      },
+      "request": {
+        "http": 200,
+        "result": {
+          "pending": true,
+          "request_id": 1
+        }
+      },
+      "pending": {
+        "id": 1,
+        "applicant_id": 5,
+        "applicant": "STU102",
+        "action": "delete",
+        "payload": {
+          "tasks": [
+            {
+              "id": 3,
+              "milestone": "W1",
+              "title": "验证重复请求",
+              "description": "来自任务书的计划项；待实际核验。",
+              "role_tag": "pm",
+              "status": "todo",
+              "due_date": "2026-11-16",
+              "sort_order": 3
+            }
+          ]
+        },
+        "status": "pending",
+        "reason": "",
+        "created_at": "2026-11-12T16:57:00",
+        "reviewer_id": null
+      },
+      "actions": {
+        "patch": {
+          "http": 409,
+          "result": {
+            "detail": "历史规划只读，请刷新后操作当前规划"
+          }
+        },
+        "bulk": {
+          "http": 409,
+          "result": {
+            "detail": "历史规划只读，请刷新后操作当前规划"
+          }
+        },
+        "directDelete": {
+          "http": 409,
+          "result": {
+            "detail": "历史规划只读，请刷新后操作当前规划"
+          }
+        },
+        "approve": {
+          "http": 409,
+          "result": {
+            "detail": "规划版本已变化，请驳回后重新申请"
+          }
+        },
+        "reject": {
+          "http": 200,
+          "result": {
+            "id": 1,
+            "applicant_id": 5,
+            "applicant": "STU102",
+            "action": "delete",
+            "payload": {
+              "tasks": [
+                {
+                  "id": 3,
+                  "milestone": "W1",
+                  "title": "验证重复请求",
+                  "description": "来自任务书的计划项；待实际核验。",
+                  "role_tag": "pm",
+                  "status": "todo",
+                  "due_date": "2026-11-16",
+                  "sort_order": 3
+                }
+              ]
+            },
+            "status": "rejected",
+            "reason": "规划已更新，请重新提出。",
+            "created_at": "2026-11-12T16:57:00",
+            "reviewer_id": 4
+          }
+        },
+        "cross": {
+          "http": 404,
+          "result": {
+            "detail": "任务不存在"
+          }
+        },
+        "missing": {
+          "http": 404,
+          "result": {
+            "detail": "任务不存在"
+          }
+        },
+        "current": {
+          "http": 200,
+          "result": {
+            "id": 4,
+            "milestone": "W1",
+            "title": "记录到期时间",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "doing",
+            "due_date": "2026-11-14",
+            "sort_order": 1
+          }
+        },
+        "stale": {
+          "http": 409,
+          "result": {
+            "detail": "任务书版本已更新，请刷新后使用最新任务书生成规划"
+          }
+        }
+      },
+      "historical": [
+        {
+          "id": 1,
+          "milestone": "W1",
+          "title": "设计借阅记录",
+          "description": "来自任务书的计划项；待实际核验。",
+          "role_tag": "pm",
+          "status": "todo",
+          "due_date": "2026-11-14",
+          "sort_order": 1
+        },
+        {
+          "id": 2,
+          "milestone": "W1",
+          "title": "增加馆藏校验",
+          "description": "来自任务书的计划项；待实际核验。",
+          "role_tag": "pm",
+          "status": "todo",
+          "due_date": "2026-11-15",
+          "sort_order": 2
+        },
+        {
+          "id": 3,
+          "milestone": "W1",
+          "title": "验证重复请求",
+          "description": "来自任务书的计划项；待实际核验。",
+          "role_tag": "pm",
+          "status": "todo",
+          "due_date": "2026-11-16",
+          "sort_order": 3
+        }
+      ],
+      "current": {
+        "id": 2,
+        "version": 2,
+        "task_book_id": 2,
+        "generation_note": "",
+        "generated_by": "taskbook",
+        "created_at": "2026-11-12T16:57:00",
+        "tasks": [
+          {
+            "id": 4,
+            "milestone": "W1",
+            "title": "记录到期时间",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "doing",
+            "due_date": "2026-11-14",
+            "sort_order": 1
+          },
+          {
+            "id": 5,
+            "milestone": "W1",
+            "title": "核对预约资格",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-15",
+            "sort_order": 2
+          },
+          {
+            "id": 6,
+            "milestone": "W1",
+            "title": "加入提醒回执",
+            "description": "来自任务书的计划项；待实际核验。",
+            "role_tag": "pm",
+            "status": "todo",
+            "due_date": "2026-11-16",
+            "sort_order": 3
+          }
+        ]
+      }
+    },
+    "risks": {
+      "archive1": 1,
+      "s1": 1,
+      "scan1": {
+        "http": 200,
+        "result": {
+          "created": 1,
+          "skipped": 0
+        }
+      },
+      "open1": [
+        {
+          "id": 1,
+          "team_id": 1,
+          "team_no": "G01",
+          "team_name": "第1组·智能校园问答助手",
+          "risk_type": "test_missing",
+          "level": "medium",
+          "status": "open",
+          "description": "快照#1的完整结构扫描未发现测试文件；不表示实际测试一定不存在。",
+          "suggestion": "补充核心链路测试及执行记录；如测试在其他仓库，请向助教提供证据。",
+          "detected_at": "2026-11-12T16:57:02Z"
+        }
+      ],
+      "r1": {
+        "http": 200,
+        "result": {
+          "id": 1,
+          "status": "resolved"
+        }
+      },
+      "scan2": {
+        "http": 200,
+        "result": {
+          "created": 0,
+          "skipped": 1
+        }
+      },
+      "open2": [],
+      "repeat": 2,
+      "scanRepeat": {
+        "http": 200,
+        "result": {
+          "created": 1,
+          "skipped": 0
+        }
+      },
+      "openRepeat": [
+        {
+          "id": 2,
+          "team_id": 1,
+          "team_no": "G01",
+          "team_name": "第1组·智能校园问答助手",
+          "risk_type": "test_missing",
+          "level": "medium",
+          "status": "open",
+          "description": "快照#2的完整结构扫描未发现测试文件；不表示实际测试一定不存在。",
+          "suggestion": "补充核心链路测试及执行记录；如测试在其他仓库，请向助教提供证据。",
+          "detected_at": "2026-11-12T16:57:03Z"
+        }
+      ],
+      "archive2": 2,
+      "s2": 3,
+      "scan3": {
+        "http": 200,
+        "result": {
+          "created": 2,
+          "skipped": 0
+        }
+      },
+      "open3": [
+        {
+          "id": 4,
+          "team_id": 1,
+          "team_no": "G01",
+          "team_name": "第1组·智能校园问答助手",
+          "risk_type": "test_missing",
+          "level": "medium",
+          "status": "open",
+          "description": "快照#3的完整结构扫描未发现测试文件；不表示实际测试一定不存在。",
+          "suggestion": "补充核心链路测试及执行记录；如测试在其他仓库，请向助教提供证据。",
+          "detected_at": "2026-11-12T16:57:03Z"
+        }
+      ]
+    }
+  },
+  "discoveries": [
+    "Same archive without any change re-raised a resolved test_missing signal after re-evaluation created a new snapshot."
+  ]
+}

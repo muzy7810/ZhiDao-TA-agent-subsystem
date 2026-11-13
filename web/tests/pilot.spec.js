@@ -314,7 +314,7 @@ test('real snapshots drive mismatch follow-up, scoped receipts and old-plan read
   await withRole(browser, { width: 768, height: 900 }, 'teacher001', 'Teacher@123', async page => {
     await expect(page.getByText('证据待核对', { exact: true }).first()).toBeVisible()
     await page.getByRole('button', { name: '查看待核对小组 →' }).click()
-    await page.getByRole('link', { name: '核对证据与跟进 →' }).click()
+    await page.getByRole('link', { name: '核对证据与跟进 →' }).and(page.locator('a[href="/admin/teams/2"]')).click()
     await expect(page.getByText('本次源码与任务书可能不匹配，暂不显示进度估计')).toBeVisible()
     await page.getByRole('link', { name: '向该组发送核对提醒' }).click()
     const dialog = page.getByRole('dialog', { name: '发送站内提醒' })
