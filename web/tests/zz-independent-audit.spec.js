@@ -70,3 +70,32 @@ test('a stale browser cannot mutate a task from a superseded plan', async ({ pag
   expect(evidence.oldAfter).toBe(task.status)
   expect(evidence.current).toBe(current.tasks[0].status)
 })
+
+
+test('rule-only structure is reviewable evidence but cannot create a high teaching risk', async ({ page, request }) => {
+  const api = await login(page)
+  const book = await api('POST', '/taskbooks', { data: {
+    title: '语义待核对',
+    content: '实现工位预约、拒绝重复预约并提供运行证据。',
+  } })
+  expect(book.ok()).toBe(true)
+  await upload(api, request)
+  const snap = await (await api('POST', '/progress/2/refresh', { data: { source: 'zip' } })).json()
+  expect(snap.metrics.assessment_mode).toBe('rule_fallback')
+  expect(snap.metrics.rule.structure_score).toBeGreaterThan(0)
+
+  const loginTeacher = await page.request.post('/api/v1/auth/login', {
+    data: { username: 'teacher001', password: 'Teacher@123' },
+  })
+  expect(loginTeacher.ok()).toBe(true)
+  const headers = { Authorization: 'Bearer ' + (await loginTeacher.json()).access_token }
+  const scan = await page.request.post('/api/v1/risks/scan?team_id=2', { headers })
+  expect(scan.ok()).toBe(true)
+  const dashboard = await (await page.request.get('/api/v1/dashboard/teams', { headers })).json()
+  const state = dashboard.find(row => row.id === 2)
+  console.log('AUDIT_FALLBACK', JSON.stringify({ structure: snap.metrics.rule.structure_score, score: state.progress_pct, health: state.health, highRisks: state.high_risk_count }))
+  expect(state.health).toBe('review')
+  expect(state.progress_pct).toBeNull()
+  expect(state.high_risk_count).toBe(0)
+  expect(state.open_risk_count).toBeGreaterThan(0)
+})
