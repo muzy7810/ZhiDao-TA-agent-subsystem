@@ -107,7 +107,7 @@
           </div>
           <div class="col-body">
             <div v-for="t in ms.tasks" :key="t.id" :id="'task-' + t.id" tabindex="-1" class="task-card">
-              <div class="task-state">
+              <div v-if="historical || bulkOpen" class="task-state">
                 <el-checkbox
                   v-if="!historical && bulkOpen"
                   :model-value="selected.includes(t.id)"
@@ -122,7 +122,7 @@
                 <span :class="'state-' + t.status">{{ STATUS[t.status] }}</span>
               </div>
               <div class="t-title">{{ t.title }}</div>
-              <details class="task-description" v-if="t.description">
+              <details class="task-description" v-if="t.description" :open="route.hash === '#task-' + t.id || undefined">
                 <summary>查看任务说明</summary>
                 <div class="t-desc">{{ t.description }}</div>
               </details>
@@ -133,15 +133,20 @@
                   effect="plain"
                   type="info"
                 >
-                  {{ roleLabel(t.role_tag) }}
+                  建议分工：{{ roleLabel(t.role_tag) }}
                 </el-tag>
                 <span class="t-due" v-if="t.due_date"
                   >{{ t.due_date }} 截止</span
                 >
               </div>
+              <div v-if="statusError?.id === t.id" class="plan-context" role="alert">
+                {{ statusError.message }}
+                <el-button @click="loadPlan(false)">重新读取任务</el-button>
+              </div>
               <div v-if="!historical" class="t-actions">
                 <el-select
                   :model-value="t.status"
+                  :disabled="savingStatus.has(t.id)"
                   :aria-label="'任务状态：' + t.title"
                   style="width: 110px"
                   @change="(s) => changeStatus(t, s)"
@@ -288,6 +293,8 @@ const selected = ref([]);
 const bulkOpen = ref(false);
 const requestPanel = ref(null);
 const route = useRoute();
+const savingStatus = ref(new Set());
+const statusError = ref(null);
 const historical = computed(() => current.value && current.value.version !== versions.value.at(-1)?.version);
 async function revealTarget() {
   if (!/^#(?:task-requests|task-\d+)$/.test(route.hash)) return;
@@ -329,6 +336,7 @@ async function loadPlan(keepVersion = true) {
   try {
     const { data } = await api.getPlan(keepVersion ? viewVersion.value : null);
     current.value = data.current;
+    statusError.value = null;
     selected.value = [];
     versions.value = data.versions;
     viewVersion.value = data.current?.version ?? null;
@@ -386,11 +394,16 @@ async function onGenerate() {
 }
 
 async function changeStatus(t, status) {
+  if (savingStatus.value.has(t.id)) return;
+  savingStatus.value.add(t.id);
+  statusError.value = null;
   try {
-    await api.patchTask(t.id, { status });
-    t.status = status;
+    const { data } = await api.patchTask(t.id, { status });
+    t.status = data.status;
   } catch (e) {
-    ElMessage.error(detail(e, "状态更新失败"));
+    statusError.value = { id: t.id, message: detail(e, "没能确认状态是否已保存。请先重新读取任务。") };
+  } finally {
+    savingStatus.value.delete(t.id);
   }
 }
 

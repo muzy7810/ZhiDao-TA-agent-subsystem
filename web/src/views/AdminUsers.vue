@@ -29,6 +29,7 @@
       </el-select>
       <el-button @click="search">查询</el-button>
       <el-button type="primary" @click="edit()">创建账号</el-button>
+      <RouterLink class="el-button" to="/admin/users/import">从表格导入账号</RouterLink>
       <router-link to="/admin/users/import">批量导入账号</router-link>
     </div>
     <el-table :data="items">

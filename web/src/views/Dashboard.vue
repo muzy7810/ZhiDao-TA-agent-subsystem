@@ -5,6 +5,7 @@
       description="先处理已有的风险线索，再核对缺失或不匹配的项目资料。"
     >
       <template #actions>
+        <RouterLink v-if="!isTa" class="el-button" to="/admin/manage">管理班级编组</RouterLink>
         <el-button :loading="loading" @click="load">刷新进度</el-button>
       </template>
     </PageHeader>

@@ -56,10 +56,11 @@
             type="file"
             accept=".pdf,.docx,.md,.txt"
             aria-label="导入任务书文件"
-            :disabled="importing"
+            :disabled="importing || savingTb"
             @change="importFile"
           />
-          <p v-if="importing">正在解析文件…</p>
+          <p v-if="importing" role="status">正在提取正文，完成后请核对。</p>
+          <el-alert v-if="bookError" :title="bookError" type="error" :closable="false" role="alert" />
           <label class="field-label" for="taskbook-title">课题名称</label
           ><el-input
             id="taskbook-title"
@@ -79,7 +80,7 @@
             <el-button
               type="primary"
               :loading="savingTb"
-              :disabled="!tbTitle.trim() || !tbContent.trim()"
+              :disabled="importing || !tbTitle.trim() || !tbContent.trim()"
               @click="saveTaskBook"
             >
               {{ taskBooks.length ? "提交新版本" : "录入任务书" }}
@@ -89,7 +90,7 @@
                 (taskBooks[0]?.version || 0) + 1
               }}，旧版本保留可回看</span
             >
-            <el-button @click="editingTb = false">取消编辑</el-button>
+            <el-button :disabled="importing || savingTb" @click="editingTb = false">取消编辑</el-button>
             <el-button @click="previewImport">预览正文</el-button>
           </div>
         </template>
@@ -102,9 +103,11 @@
           "
           :image-size="50"
         />
-        <el-timeline v-else style="margin-top: 12px">
+        <details v-else-if="taskBooks.length > 1" class="taskbook-current">
+          <summary>查看较早的任务书（{{ taskBooks.length - 1 }} 版）</summary>
+        <el-timeline style="margin-top: 12px">
           <el-timeline-item
-            v-for="tb in taskBooks"
+            v-for="tb in taskBooks.slice(1)"
             :key="tb.id"
             :timestamp="`v${tb.version} · ${fmtTime(tb.created_at)}`"
             :type="tb.version === taskBooks[0].version ? 'primary' : ''"
@@ -121,6 +124,7 @@
             </div>
           </el-timeline-item>
         </el-timeline>
+        </details>
       </el-card>
       <ProjectSetup
         v-if="myTeam"
@@ -220,13 +224,15 @@
 import { formatTime } from "../utils/time";
 import { ElMessage } from "element-plus";
 import MarkdownIt from "markdown-it";
-import { onMounted, ref } from "vue";
+import { nextTick, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { api, detail } from "../api";
 import { workflows } from "../api/workflows";
 import { useAuthStore } from "../stores/auth";
 import ProjectSetup from "../components/ProjectSetup.vue";
 
-const auth = useAuthStore();
+const auth = useAuthStore(), route = useRoute();
+let openedFromShortcut = false;
 
 const PRESET_TAGS = [
   "前端",
@@ -255,8 +261,10 @@ const viewTb = ref(null);
 const tbDlgVisible = ref(false);
 const editingTb = ref(false);
 const importing = ref(false);
+const bookError = ref("");
 
 function beginEdit() {
+  bookError.value = "";
   tbTitle.value = taskBooks.value[0]?.title || "";
   tbContent.value = taskBooks.value[0]?.content || "";
   editingTb.value = true;
@@ -272,7 +280,9 @@ function previewImport() {
 async function importFile(event) {
   const file = event.target.files?.[0];
   if (!file) return;
+  if (savingTb.value || importing.value) return;
   importing.value = true;
+  bookError.value = "";
   try {
     const { data } = await workflows.importDocument(file);
     tbTitle.value = data.title;
@@ -280,7 +290,7 @@ async function importFile(event) {
     ElMessage.success("正文已提取，请校正并确认保存");
     previewImport();
   } catch (e) {
-    ElMessage.error(detail(e, "导入失败，原有草稿已保留"));
+    bookError.value = detail(e, "未能导入文件。") + " 已保留你编辑的正文，可以重新选文件或继续编辑。";
   } finally {
     importing.value = false;
     event.target.value = "";
@@ -313,15 +323,27 @@ async function loadTeam() {
     }
     const tbResp = await api.listTaskBooks();
     taskBooks.value = tbResp.data.items;
-    editingTb.value = false;
     isLeader.value = isLeader.value || tbResp.data.is_leader;
   } catch (e) {
     loadError.value = detail(e, "课题组数据加载失败，请重试");
   } finally {
     loading.value = false;
   }
+  await openRequestedEditor();
 }
-onMounted(loadTeam);
+async function openRequestedEditor() {
+  if (route.query.action !== "write" || openedFromShortcut || !isLeader.value || editingTb.value || loadError.value || taskBooks.value.length) return;
+  openedFromShortcut = true;
+  beginEdit();
+  await nextTick();
+  const title = document.getElementById("taskbook-title");
+  title?.scrollIntoView({ block: "center" });
+}
+onMounted(async () => {
+  await loadTeam();
+  await openRequestedEditor();
+});
+watch(() => route.query.action, openRequestedEditor);
 
 async function saveTags() {
   savingTags.value = true;
@@ -346,7 +368,9 @@ async function reloadTaskBooks() {
 }
 
 async function saveTaskBook() {
+  if (savingTb.value || importing.value) return;
   savingTb.value = true;
+  bookError.value = "";
   try {
     const { data } = await api.createTaskBook({
       title: tbTitle.value.trim(),
@@ -362,7 +386,7 @@ async function saveTaskBook() {
       ...taskBooks.value.filter((book) => book.id !== data.id),
     ];
   } catch (e) {
-    ElMessage.error(detail(e, "录入失败"));
+    bookError.value = detail(e, "未能确认任务书是否保存。") + " 草稿仍在；若连接中断，请另开页面核对当前版本再重试。";
   } finally {
     savingTb.value = false;
   }
