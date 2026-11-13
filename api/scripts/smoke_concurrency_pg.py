@@ -151,6 +151,23 @@ with SessionLocal() as db:
     check('并发审批只新增一个任务', db.query(PlanTask).filter_by(title='approved-once').count() == 1)
 
 
+
+task = next(task for task in c.get('/api/v1/plan', headers=leader).json()['current']['tasks']
+            if task['title'] == 'approved-once')
+task_url = f"/api/v1/plan/tasks/{task['id']}"
+responses = compete(lambda i: c.patch(task_url,
+    headers={**(leader if i == 0 else member), 'X-Task-Revision': task['revision']},
+    json={'title': f'concurrent title {i}'}), workers=2)
+check('同版竞争编辑只有一个成功，旧编辑明确冲突', sorted(r.status_code for r in responses) == [200, 409])
+winning_task = next(r.json() for r in responses if r.status_code == 200)
+with SessionLocal() as db:
+    check('并发任务只保留成功的编辑', db.get(PlanTask, task['id']).title == winning_task['title'])
+check('批量编辑的旧版本整体拒绝', c.post('/api/v1/plan/tasks/bulk', headers=leader, json={
+    'action': 'edit', 'task_ids': [task['id']], 'patch': {'status': 'done'},
+    'revisions': {str(task['id']): task['revision']},
+}).status_code == 409)
+with SessionLocal() as db:
+    check('批量冲突没有改变任务状态', db.get(PlanTask, task['id']).status == task['status'])
 # Both simulated workers miss the receipt before the model returns.
 # Disable the process-local claim only for this fixture to exercise the DB guarantee.
 @contextmanager

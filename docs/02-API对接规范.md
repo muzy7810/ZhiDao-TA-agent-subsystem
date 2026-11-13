@@ -139,6 +139,8 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 | POST /taskbooks/import | 本组组长 | multipart file；PDF/DOCX/MD/TXT，最大 10MB，PDF ≤100页、DOCX 解压 ≤30MB、正文 ≤20000字符；仅返回预览文字，确认后复用 POST /taskbooks 保存新版本 |
 | POST /agent/dispatch | 本组学生 | 沿用 ChatIn；返回 roles/mismatch/reason，手动选择前置提醒。会话归属和归档状态均验证 |
 
+当前规划的任务条目含 `revision`。Web 对单项 PATCH/DELETE 发送 `X-Task-Revision`，对批量操作发送与全部 task_ids 一一对应的 `revisions` 对象。服务端锁定课题组后比对；任何一项过期返回 409，整批不写入。调用方应保留输入、重新读取并核对；旧调用方可省略该字段，但不享有这一保护。
+
 审批通过前会复核申请人仍在本组、创建所基于的规划版本未变化、待删除任务仍与申请快照相同。冲突返回 409，状态和所有任务均回滚，组长可驳回后让成员重新申请；跨组 id 返回 404。
 
 SSE 新增 `notice` 事件，形如 `{"roles":["backend","frontend"],"mismatch":false,"reason":"…"}`。自动每轮判断，单领域走单角色（route.source=auto）；跨领域 2–4 个角色复用 consult 分段、调度者汇总及逐段历史。手动选择仍有最终决定权，错配提醒允许保留或使用推荐；FAQ 单角色命中仍直接返回、不调用分类器。没有可用角色时清晰报错，分类失败按上轮启用角色/后端/其他启用角色降级。

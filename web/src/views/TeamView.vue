@@ -23,6 +23,11 @@
           课题任务书
           <span class="header-hint">组长录入；全组可回看历史版本</span>
         </template>
+        <div v-if="isLeader && savedDraft && !editingTb" class="book-next" role="status">
+          <p>这个标签页有一份未提交的草稿。{{ savedDraft.base !== (taskBooks[0]?.id ?? null) ? '保存版本已变化，请先对照当前任务书再提交。' : '' }}</p>
+          <el-button type="primary" @click="restoreDraft">恢复草稿</el-button>
+          <el-button @click="discardDraft">丢弃草稿</el-button>
+        </div>
         <div v-if="taskBooks.length && !editingTb" class="book-cover">
           <div class="book-cover-label"><span>当前版本 <strong>v{{ taskBooks[0].version }}</strong></span></div>
           <h2>{{ taskBooks[0].title }}</h2>
@@ -30,7 +35,7 @@
           <el-button @click="openTaskBook(taskBooks[0])">阅读完整任务书</el-button>
         </div>
         <el-button
-          v-if="isLeader && !editingTb"
+          v-if="isLeader && !editingTb && !savedDraft"
           type="primary"
           @click="beginEdit"
         >
@@ -74,6 +79,8 @@
             :rows="12"
             placeholder="粘贴任务书正文（支持 Markdown）…"
           />
+          <p class="header-hint">草稿保留在此浏览器标签页，仅此账号和课题组可恢复。退出登录会清除草稿；共享设备请勿留开标签页。</p>
+          <p v-if="!draftStorageOk" role="status">浏览器未能保留草稿。离开前请先保存或复制正文。</p>
           <p class="book-length">{{ tbContent.length.toLocaleString() }} / 20,000 字符</p>
           <div class="tb-actions">
             <el-button
@@ -89,7 +96,7 @@
                 (taskBooks[0]?.version || 0) + 1
               }}，旧版本保留可回看</span
             >
-            <el-button :disabled="importing || savingTb" @click="editingTb = false">取消编辑</el-button>
+            <el-button :disabled="importing || savingTb" @click="editingTb = false">暂离编辑</el-button>
             <el-button @click="previewImport">预览正文</el-button>
           </div>
         </template>
@@ -274,9 +281,56 @@ const tbDlgVisible = ref(false);
 const editingTb = ref(false);
 const importing = ref(false);
 const bookError = ref("");
+const savedDraft = ref(null);
+const draftStorageOk = ref(true);
+const draftBase = ref(null);
+const draftKey = computed(() => !loading.value && auth.user?.id && myTeam.value?.id && isLeader.value
+  ? `zhidao:taskbook-draft:${auth.user.id}:${myTeam.value.id}` : null);
+watch(draftKey, (key) => {
+  savedDraft.value = null;
+  if (!key) return;
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(key));
+    if (draft && typeof draft.title === "string" && typeof draft.content === "string") {
+      const current = taskBooks.value[0];
+      if (current?.title === draft.title.trim() && current?.content === draft.content.trim()) {
+        sessionStorage.removeItem(key);
+      } else savedDraft.value = draft;
+    }
+  } catch { draftStorageOk.value = false; }
+});
+watch([tbTitle, tbContent], () => {
+  if (!editingTb.value || !draftKey.value) return;
+  const draft = { base: draftBase.value, title: tbTitle.value, content: tbContent.value };
+  const current = taskBooks.value[0];
+  if (draft.title === (current?.title ?? "") && draft.content === (current?.content ?? "")) {
+    discardDraft();
+    return;
+  }
+  savedDraft.value = draft;
+  try {
+    sessionStorage.setItem(draftKey.value, JSON.stringify(draft));
+    draftStorageOk.value = true;
+  } catch { draftStorageOk.value = false; }
+});
+function discardDraft() {
+  savedDraft.value = null;
+  try { if (draftKey.value) sessionStorage.removeItem(draftKey.value); } catch { draftStorageOk.value = false; }
+}
+function restoreDraft() {
+  const draft = savedDraft.value;
+  if (!draft) return;
+  draftBase.value = draft.base;
+  tbTitle.value = draft.title;
+  tbContent.value = draft.content;
+  bookError.value = draft.base !== (taskBooks.value[0]?.id ?? null)
+    ? "原草稿基于较早版本；保存前请核对当前任务书。" : "";
+  editingTb.value = true;
+}
 
 function beginEdit() {
   bookError.value = "";
+  draftBase.value = taskBooks.value[0]?.id ?? null;
   tbTitle.value = taskBooks.value[0]?.title || "";
   tbContent.value = taskBooks.value[0]?.content || "";
   editingTb.value = true;
@@ -364,7 +418,8 @@ async function loadTeam() {
   await openRequestedEditor();
 }
 async function openRequestedEditor() {
-  if (route.query.action !== "write" || openedFromShortcut || !isLeader.value || editingTb.value || loadError.value || taskBooks.value.length) return;
+  await nextTick();
+  if (route.query.action !== "write" || openedFromShortcut || !isLeader.value || editingTb.value || loadError.value || savedDraft.value || taskBooks.value.length) return;
   openedFromShortcut = true;
   beginEdit();
   await nextTick();
@@ -410,6 +465,7 @@ async function saveTaskBook() {
     });
     ElMessage.success("任务书已录入");
     editingTb.value = false;
+    discardDraft();
     tbTitle.value = "";
     tbContent.value = "";
     recentlySaved.value = true;

@@ -19,9 +19,9 @@ router = APIRouter(prefix="/plan", tags=["task-requests"])
 
 
 def snapshot(t):
-    from app.api.plans import _task_out
+    from app.api.plans import _task_fields
 
-    return _task_out(t)
+    return _task_fields(t)
 
 
 def propose(db, user, team, action, payload):
@@ -163,11 +163,18 @@ class Bulk(BaseModel):
     task_ids: list[int] = Field(min_length=1, max_length=100)
     action: Literal["edit", "delete"]
     patch: PlanTaskPatch | None = None
+    revisions: dict[int, str] | None = Field(default=None, max_length=100)
 
 
 @router.post("/tasks/bulk")
 def bulk(body: Bulk, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    from app.api.plans import _current_plan, _lock_plan_team, _member, _team_task_or_404
+    from app.api.plans import (
+        _current_plan,
+        _lock_plan_team,
+        _member,
+        _require_task_revision,
+        _team_task_or_404,
+    )
 
     team = get_student_team(db, user)
     _lock_plan_team(db, team.id)
@@ -177,6 +184,11 @@ def bulk(body: Bulk, user: User = Depends(get_current_user), db: Session = Depen
     current = _current_plan(db, team.id)
     if current is None or tasks[0].plan_id != current.id:
         raise HTTPException(409, "历史规划只读，请刷新后操作当前规划")
+    if body.revisions is not None:
+        if body.revisions.keys() != {t.id for t in tasks}:
+            raise HTTPException(400, "批量操作缺少所选任务的版本")
+        for t in tasks:
+            _require_task_revision(t, body.revisions[t.id])
     if body.action == "delete" and not _member(db, user).is_leader:
         return propose(db, user, team, "delete", {"tasks": [snapshot(t) for t in tasks]})
     if body.action == "edit":

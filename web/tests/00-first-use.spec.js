@@ -25,6 +25,17 @@ test('360px touch: first taskbook entry goes directly to the editable form', asy
     await expect(form).toBeVisible()
     await form.fill('需要保留的草稿')
     await capture(page, 'r4-taskbook-360.png')
+    if (!baseline) {
+      await page.reload()
+      await expect(form).toHaveCount(0)
+      await page.getByRole('button', { name: '恢复草稿' }).tap()
+      await expect(form).toHaveValue('需要保留的草稿')
+      await page.goto('/home')
+      await page.goto('/team?action=write')
+      await page.getByRole('button', { name: '丢弃草稿' }).tap()
+      await page.reload()
+      await expect(page.getByRole('button', { name: '恢复草稿' })).toHaveCount(0)
+    }
     console.log('R4_TASKBOOK taps=' + (baseline ? 2 : 1))
   } finally {
     await context.close()

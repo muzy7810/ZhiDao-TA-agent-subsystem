@@ -218,6 +218,7 @@
       width="min(480px, calc(100vw - 32px))"
     >
       <el-alert v-if="taskFormError" type="error" :title="taskFormError" :closable="false" />
+      <el-button v-if="taskFormConflict" @click="reloadConflictingTask">放弃本次编辑并读取最新任务</el-button>
       <el-form label-width="70px">
         <el-form-item label="里程碑">
           <el-input
@@ -304,6 +305,7 @@ const latestTaskBookId = ref(null);
 const dlgVisible = ref(false);
 const editing = ref(null);
 const taskFormError = ref("");
+const taskFormConflict = ref(false);
 const form = ref({
   milestone: "",
   title: "",
@@ -445,8 +447,8 @@ async function changeStatus(t, status) {
   savingStatus.value.add(t.id);
   statusError.value = null;
   try {
-    const { data } = await api.patchTask(t.id, { status });
-    t.status = data.status;
+    const { data } = await api.patchTask(t.id, { status }, t.revision);
+    Object.assign(t, data);
   } catch (e) {
     statusError.value = { id: t.id, message: detail(e, "没能确认状态是否已保存。请先重新读取任务。") };
   } finally {
@@ -464,6 +466,7 @@ function openAdd(milestone) {
   }
   editing.value = null;
   taskFormError.value = "";
+  taskFormConflict.value = false;
   form.value = {
     milestone: milestone || "",
     title: "",
@@ -475,8 +478,9 @@ function openAdd(milestone) {
 }
 
 function openEdit(t) {
-  editing.value = t;
+  editing.value = { ...t };
   taskFormError.value = "";
+  taskFormConflict.value = false;
   form.value = {
     milestone: t.milestone,
     title: t.title,
@@ -487,9 +491,15 @@ function openEdit(t) {
   dlgVisible.value = true;
 }
 
+async function reloadConflictingTask() {
+  dlgVisible.value = false;
+  await loadPlan(false);
+}
+
 async function saveTask() {
   if (saving.value) return;
   taskFormError.value = "";
+  taskFormConflict.value = false;
   if (!form.value.milestone.trim() || !form.value.title.trim()) {
     taskFormError.value = "请填写里程碑和任务名。";
     return;
@@ -497,7 +507,7 @@ async function saveTask() {
   saving.value = true;
   try {
     if (editing.value) {
-      await api.patchTask(editing.value.id, { ...form.value });
+      await api.patchTask(editing.value.id, { ...form.value }, editing.value.revision);
     } else {
       const { data } = await api.createTask({ ...form.value });
       ElMessage.success(
@@ -508,6 +518,7 @@ async function saveTask() {
     await loadPlan();
     await requestPanel.value?.load();
   } catch (e) {
+    taskFormConflict.value = e.response?.status === 409 && !!editing.value;
     taskFormError.value = detail(e, "任务暂未确认保存，请核对后重试");
   } finally {
     saving.value = false;
@@ -516,7 +527,7 @@ async function saveTask() {
 
 async function removeTask(t) {
   try {
-    const { data } = await api.deleteTask(t.id);
+    const { data } = await api.deleteTask(t.id, t.revision);
     ElMessage.success(
       data.pending ? "删除申请已提交，审核前保留任务" : "任务已删除",
     );

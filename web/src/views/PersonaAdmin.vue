@@ -23,6 +23,7 @@
                 <div class="hist-item">
                   <span class="hist-ver">v{{ h.version }}</span>
                   <span class="hist-prompt">{{ h.system_prompt }}</span>
+                  <el-button v-if="h.version !== row.version" @click="openEdit(row, h)">用 v{{ h.version }} 内容创建新版本</el-button>
                 </div>
               </el-timeline-item>
             </el-timeline>
@@ -57,7 +58,7 @@
       </el-table-column>
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="openEdit(row)"
+          <el-button link type="primary" size="small" @click="openEdit(row, null)"
             >编辑</el-button
           >
           <el-button link type="warning" size="small" @click="openTest(row)"
@@ -73,6 +74,7 @@
       :title="`编辑人设卡 · ${editing?.role_name || ''}（保存后 v${(editing?.version || 0) + 1}）`"
       width="min(720px, calc(100vw - 32px))"
     >
+      <el-alert v-if="restoring" type="info" :title="`将采用 v${restoring} 的名称、职责和提示词。启停状态沿用当前值；确认保存后生成新版本。`" :closable="false" />
       <el-form label-width="70px">
         <el-form-item label="角色名">
           <el-input v-model="editForm.role_name" maxlength="50" />
@@ -180,6 +182,7 @@ const testingnow = ref(false);
 const editVisible = ref(false);
 const testVisible = ref(false);
 const editing = ref(null);
+const restoring = ref(null);
 const testing = ref(null);
 const editForm = reactive({
   role_name: "",
@@ -207,12 +210,14 @@ async function load() {
   }
 }
 
-function openEdit(row) {
+function openEdit(row, previous) {
+  restoring.value = previous?.version ?? null;
+  const content = previous || row;
   editing.value = row;
   Object.assign(editForm, {
-    role_name: row.role_name,
-    description: row.description,
-    system_prompt: row.system_prompt,
+    role_name: content.role_name,
+    description: content.description,
+    system_prompt: content.system_prompt,
     status: row.status,
   });
   editVisible.value = true;

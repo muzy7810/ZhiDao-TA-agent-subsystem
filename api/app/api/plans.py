@@ -1,11 +1,13 @@
 """任务书版本、研究规划与看板任务接口。"""
 import datetime
+import hashlib
+import json
 import logging
 import math
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from pydantic import ValidationError
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_student_team, get_teaching_team
@@ -53,7 +55,7 @@ def _taskbook_out(tb: TaskBook) -> dict:
     }
 
 
-def _task_out(t: PlanTask) -> dict:
+def _task_fields(t: PlanTask) -> dict:
     return {
         "id": t.id,
         "milestone": t.milestone,
@@ -64,6 +66,20 @@ def _task_out(t: PlanTask) -> dict:
         "due_date": t.due_date.isoformat() if t.due_date else None,
         "sort_order": t.sort_order,
     }
+
+
+def _task_revision(task: PlanTask) -> str:
+    data = json.dumps(_task_fields(task), ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _task_out(t: PlanTask) -> dict:
+    return {**_task_fields(t), "revision": _task_revision(t)}
+
+
+def _require_task_revision(t: PlanTask, revision: str | None) -> None:
+    if revision is not None and revision != _task_revision(t):
+        raise HTTPException(409, "任务已被其他成员更新。请读取最新内容并核对后再操作。")
 
 
 def _plan_out(plan: ResearchPlan, tasks: list[PlanTask]) -> dict:
@@ -325,7 +341,11 @@ async def generate_plan(
 
 def _lock_plan_team(db: Session, team_id: int) -> None:
     # Use the same lock as generation so a plan cannot become historical mid-write.
-    db.query(Team.id).filter(Team.id == team_id).with_for_update().one()
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores SELECT FOR UPDATE. Reserve its write lock before reading task fields.
+        db.execute(update(Team).where(Team.id == team_id).values(id=Team.id, updated_at=Team.updated_at))
+    else:
+        db.query(Team.id).filter(Team.id == team_id).with_for_update().one()
 
 
 def _require_latest_taskbook(db: Session, team_id: int, book_id: int) -> None:
@@ -398,6 +418,7 @@ def create_task(
 def patch_task(
     task_id: int,
     body: PlanTaskPatch,
+    revision: str | None = Header(default=None, alias="X-Task-Revision"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -405,19 +426,22 @@ def patch_task(
     team = get_student_team(db, user)
     _lock_plan_team(db, team.id)
     task = _team_task_or_404(db, team.id, task_id)
+    _require_task_revision(task, revision)
     fields = body.model_dump(exclude_unset=True)
     for field, value in fields.items():
         if value is None and field not in ("role_tag", "due_date"):
             raise HTTPException(400, "该字段不能清空")
         setattr(task, field, value)
+    db.flush()
+    result = _task_out(task)
     db.commit()
-    db.refresh(task)
-    return _task_out(task)
+    return result
 
 
 @plan_router.delete("/tasks/{task_id}")
 def delete_task(
     task_id: int,
+    revision: str | None = Header(default=None, alias="X-Task-Revision"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -425,6 +449,7 @@ def delete_task(
     team = get_student_team(db, user)
     _lock_plan_team(db, team.id)
     task = _team_task_or_404(db, team.id, task_id)
+    _require_task_revision(task, revision)
     if not _member(db, user).is_leader:
         from app.api.task_requests import propose, snapshot
         return propose(db, user, team, "delete", {"tasks": [snapshot(task)]})

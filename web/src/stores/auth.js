@@ -35,6 +35,11 @@ export const useAuthStore = defineStore('auth', {
       this.user = null
       this.mustChangePassword = false
       localStorage.clear()
+      try {
+        for (const key of Object.keys(sessionStorage)) {
+          if (key.startsWith('zhidao:taskbook-draft:')) sessionStorage.removeItem(key)
+        }
+      } catch { /* storage may be unavailable */ }
     },
   },
 })
