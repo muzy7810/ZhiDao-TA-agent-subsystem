@@ -1,8 +1,8 @@
 <template>
   <div class="view view-personaadmin">
     <PageHeader
-      title="人设与试问"
-      description="维护智能体职责与提示词。保存产生新版本；试问仅用于调试，不保存为学生会话。"
+      title="助教回答设置"
+      description="设置各类助教的职责与回答方式，保存前可以先试问。"
     />
     <el-table :data="personas" v-loading="loading" size="small">
       <el-table-column type="expand">
@@ -10,7 +10,7 @@
           <div class="hist">
             <el-empty
               v-if="!row.history.length"
-              description="尚未编辑过（当前为种子版本）"
+              description="尚无历史版本"
               :image-size="50"
             />
             <el-timeline v-else style="padding-left: 6px">
@@ -23,6 +23,7 @@
                 <div class="hist-item">
                   <span class="hist-ver">v{{ h.version }}</span>
                   <span class="hist-prompt">{{ h.system_prompt }}</span>
+                  <el-button v-if="h.version !== row.version" @click="openEdit(row, h)">用 v{{ h.version }} 内容创建新版本</el-button>
                 </div>
               </el-timeline-item>
             </el-timeline>
@@ -30,7 +31,6 @@
         </template>
       </el-table-column>
       <el-table-column prop="role_name" label="角色" width="120" />
-      <el-table-column prop="role_code" label="角色标识" width="140" />
       <el-table-column
         prop="description"
         label="职责描述"
@@ -57,7 +57,7 @@
       </el-table-column>
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="openEdit(row)"
+          <el-button link type="primary" size="small" @click="openEdit(row, null)"
             >编辑</el-button
           >
           <el-button link type="warning" size="small" @click="openTest(row)"
@@ -70,9 +70,10 @@
     <!-- 编辑对话框 -->
     <el-dialog
       v-model="editVisible"
-      :title="`编辑人设卡 · ${editing?.role_name || ''}（保存后 v${(editing?.version || 0) + 1}）`"
+      :title="`编辑回答设置 · ${editing?.role_name || ''}（保存后 v${(editing?.version || 0) + 1}）`"
       width="min(720px, calc(100vw - 32px))"
     >
+      <el-alert v-if="restoring" type="info" :title="`将采用 v${restoring} 的名称、职责和提示词。启停状态沿用当前值；确认保存后生成新版本。`" :closable="false" />
       <el-form label-width="70px">
         <el-form-item label="角色名">
           <el-input v-model="editForm.role_name" maxlength="50" />
@@ -80,7 +81,7 @@
         <el-form-item label="职责描述">
           <el-input v-model="editForm.description" maxlength="200" />
         </el-form-item>
-        <el-form-item label="系统提示词">
+        <el-form-item label="回答指引">
           <el-input
             v-model="editForm.system_prompt"
             type="textarea"
@@ -111,11 +112,11 @@
     <!-- 试问调试对话框 -->
     <el-dialog
       v-model="testVisible"
-      :title="`试问调试 · ${testing?.role_name || ''}（当前 v${testing?.version || 0}）`"
+      :title="`试问 · ${testing?.role_name || ''}（当前 v${testing?.version || 0}）`"
       width="min(720px, calc(100vw - 32px))"
     >
       <el-form label-width="70px">
-        <el-form-item label="系统提示词">
+        <el-form-item label="回答指引">
           <el-input
             v-model="testForm.system_prompt"
             type="textarea"
@@ -138,7 +139,7 @@
         v-loading="testingnow"
         class="test-answer"
       >
-        <div class="ta-label">回答（仅调试，不落库）：</div>
+        <div class="ta-label">预览回答（不会加入学生会话）</div>
         <div class="ta-body" v-html="render(testAnswer)"></div>
         <div v-if="testUsage" class="ta-usage">
           tokens：{{ testUsage.prompt_tokens ?? "-" }} 入 /
@@ -180,6 +181,7 @@ const testingnow = ref(false);
 const editVisible = ref(false);
 const testVisible = ref(false);
 const editing = ref(null);
+const restoring = ref(null);
 const testing = ref(null);
 const editForm = reactive({
   role_name: "",
@@ -201,18 +203,20 @@ async function load() {
     const { data } = await listManagePersonas();
     personas.value = data;
   } catch (e) {
-    ElMessage.error(detail(e, "人设卡加载失败"));
+    ElMessage.error(detail(e, "暂时无法读取回答设置"));
   } finally {
     loading.value = false;
   }
 }
 
-function openEdit(row) {
+function openEdit(row, previous) {
+  restoring.value = previous?.version ?? null;
+  const content = previous || row;
   editing.value = row;
   Object.assign(editForm, {
-    role_name: row.role_name,
-    description: row.description,
-    system_prompt: row.system_prompt,
+    role_name: content.role_name,
+    description: content.description,
+    system_prompt: content.system_prompt,
     status: row.status,
   });
   editVisible.value = true;

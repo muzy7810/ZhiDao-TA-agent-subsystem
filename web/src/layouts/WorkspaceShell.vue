@@ -45,6 +45,7 @@
           <el-button
             class="mobile-menu"
             aria-label="打开主导航"
+            :aria-expanded="menuOpen"
             :icon="Menu"
             @click="menuOpen = true"
           /><span>{{ workspace.title }}</span
@@ -53,11 +54,18 @@
         </div>
         <div class="topbar-actions">
           <span class="scope-chip">{{
-            role === "student" ? team?.team_no || "本组工作区" : auth.roleLabel
+            role === "student" ? team?.name || "本组工作区" : auth.roleLabel
           }}</span
           ><el-button text @click="logout">退出登录</el-button>
         </div>
       </header>
+      <nav v-if="role === 'student'" class="student-shortcuts" aria-label="快捷导航">
+        <RouterLink v-for="item in shortcuts" :key="item.path" :to="item.path"
+          :aria-current="route.path === item.path ? 'page' : undefined">
+          <el-icon aria-hidden="true"><component :is="icons[item.path]" /></el-icon>
+          <span>{{ item.label }}<span v-if="item.path === '/notifications' && unread">（{{ unread }} 未读）</span></span>
+        </RouterLink>
+      </nav>
       <main id="workspace-main" tabindex="-1" class="workspace-main">
         <slot />
       </main>
@@ -127,11 +135,18 @@ const role = computed(() => auth.user?.role),
   team = ref(null),
   unread = ref(0),
   faqPending = ref(null);
+const shortcuts = [
+  { path: "/home", label: "首页" },
+  { path: "/plan", label: "任务" },
+  { path: "/chat", label: "问答" },
+  { path: "/notifications", label: "提醒" },
+];
 const studentItems = [
-  ["/chat", "智能会话"],
+  ["/home", "项目首页"],
   ["/team", "我的课题组"],
-  ["/plan", "研究规划"],
-  ["/progress", "本组进度"],
+  ["/plan", "规划与任务"],
+  ["/progress", "提交成果与建议"],
+  ["/chat", "智导问答"],
   ["/notifications", "站内提醒"],
   ["/faq", "常见问题"],
 ];
@@ -145,6 +160,7 @@ const workspace = computed(() =>
     : workspaces[role.value] || { title: "工作台", items: [] },
 );
 const icons = {
+  "/home": DataAnalysis,
   "/chat": ChatDotRound,
   "/team": UserFilled,
   "/plan": Calendar,
@@ -192,6 +208,7 @@ const leaderLabel = computed(() =>
       : " · 组员"
     : "",
 );
+provide("workspaceUnread", unread);
 provide("setFaqPendingCount", (value) => {
   faqPending.value = value;
 });

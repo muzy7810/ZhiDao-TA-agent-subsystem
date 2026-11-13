@@ -1,14 +1,27 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import logging
+from contextlib import aclosing
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_student_team
 from app.database import get_db
-from app.models import AgentPersona, ChatSession, User
+from app.models import AgentPersona, ChatSession, ChatTurnReceipt, User
 from app.schemas.chat import ChatIn
-from app.services.agent_runtime import run_chat, run_consult, sse_event
+from app.services.agent_runtime import (
+    FRIENDLY_LLM_ERROR,
+    ChatRejected,
+    run_chat,
+    run_consult,
+    sse_event,
+)
+from app.services.chat_receipts import TurnKey, claim_turn
 from app.services.dispatch import assess
 from app.services.faq_matcher import match_confirmed
+from app.services.llm_gateway import LLMError
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
@@ -40,6 +53,26 @@ def _validate_consult_roles(db: Session, consult_roles: list[str]) -> list[str]:
     return [rc for rc in (_validate_role(db, rc) for rc in requested) if rc is not None]
 
 
+def _replay(db, key):
+    saved = key.receipt(db) if key else None
+    if saved is None:
+        return None
+    if saved.fingerprint != key.fingerprint:
+        raise ChatRejected("这次发送的内容已变更，请作为新问题发送")
+    return sse_event("done", {"session_id": saved.session_id, "replayed": True})
+
+
+@router.get("/chat/receipts/{request_key}")
+def chat_receipt(request_key: UUID, response: Response, user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    team = get_student_team(db, user)
+    saved = db.get(ChatTurnReceipt, (user.id, team.id, str(request_key)))
+    if saved is None:
+        raise HTTPException(404, "暂未找到已保存的回复", headers={"Cache-Control": "no-store"})
+    response.headers["Cache-Control"] = "no-store"
+    return {"session_id": saved.session_id}
+
+
 @router.post("/chat")
 def chat(
     body: ChatIn,
@@ -48,53 +81,50 @@ def chat(
 ):
     """对话：自动路由 / 定向咨询（role_code）/ 多角色会诊（consult_roles ≥2），SSE 流式返回。"""
     team = get_student_team(db, user)
-    consult_roles = _validate_consult_roles(db, body.consult_roles)
-    forced = _validate_role(db, body.role_code)
+    key = TurnKey.from_body(user.id, team.id, body)
+    try:
+        replay = _replay(db, key)
+    except ChatRejected as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    consult_roles = _validate_consult_roles(db, body.consult_roles) if not replay else []
+    forced = _validate_role(db, body.role_code) if not replay else None
     if forced and consult_roles:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "定向咨询与会诊不能同时使用")
 
     async def gen():
-        last_role = None
-        if body.session_id is not None:
-            session = db.get(ChatSession, body.session_id)
-            if not session or session.team_id != team.id or session.status == "archived":
-                yield sse_event("error", {"message": "会话不存在、已归档或不属于本组"})
+        try:
+            if replay:
+                yield replay
                 return
-            last_role = session.last_role
-        enabled = {
-            p.role_code
-            for p in db.query(AgentPersona).filter_by(status="enabled")
-            if p.role_code != "dispatcher"
-        }
-        selected = consult_roles or ([forced] if forced else [])
-        if not consult_roles and match_confirmed(db, body.message) is not None:
-            yield sse_event(
-                "notice", {"reason": "已匹配审核后的常见问题，直接返回标准答案", "mismatch": False}
-            )
-            async for chunk in run_chat(db, user, team, body.message, body.session_id, forced):
-                yield chunk
-            return
-        decision = await assess(body.message, selected, enabled, last_role)
-        if not decision["roles"]:
-            yield sse_event("error", {"message": decision["reason"]})
-            return
-        yield sse_event("notice", decision)
-        roles = selected or decision["roles"]
-        if len(roles) > 1:
-            agen = run_consult(db, user, team, body.message, body.session_id, roles)
-        else:
-            # Run the existing single-role pipeline to preserve FAQ and history contracts.
-            agen = run_chat(
-                db,
-                user,
-                team,
-                body.message,
-                body.session_id,
-                roles[0],
-                source_override="forced" if selected else "auto",
-            )
-        async for chunk in agen:
-            yield chunk
+            with claim_turn(key) as claimed:
+                existing = _replay(db, key)
+                if existing:
+                    yield existing
+                    return
+                if not claimed:
+                    yield sse_event("error", {"message": "这次提问仍在处理，请稍后恢复或重试。"})
+                    return
+                events = (run_consult(db, user, team, body.message, body.session_id, consult_roles, key)
+                          if consult_roles else run_chat(db, user, team, body.message, body.session_id, forced, key))
+                async with aclosing(events) as stream:
+                    async for event in stream:
+                        yield event
+        except ChatRejected as exc:
+            db.rollback()
+            yield sse_event("error", {"message": str(exc)})
+        except IntegrityError:
+            # Another worker may have committed this key first. Roll back all of this worker's rows.
+            db.rollback()
+            try:
+                existing = _replay(db, key)
+            except ChatRejected as exc:
+                yield sse_event("error", {"message": str(exc)})
+                return
+            yield existing or sse_event("error", {"message": FRIENDLY_LLM_ERROR})
+        except (LLMError, SQLAlchemyError) as exc:
+            db.rollback()
+            logging.getLogger(__name__).warning("对话未完成：%s", type(exc).__name__)
+            yield sse_event("error", {"message": FRIENDLY_LLM_ERROR})
 
     return StreamingResponse(
         gen(),

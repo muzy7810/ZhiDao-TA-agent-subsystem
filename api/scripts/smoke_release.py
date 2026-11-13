@@ -30,6 +30,7 @@ for changes in [
     {"DATABASE_URL": "postgresql+psycopg://test:change-me-strong-password@localhost/test"},
     {"CORS_ORIGINS": "*"}, {"CORS_ORIGINS": "http://school.example.com"},
     {"LLM_LOCAL": "false", "DEEPSEEK_API_KEY": "sk-xxxxxxxxxxxxxxxx"},
+    {"DEMO_LOGIN_ENABLED": "true"},
     {"APP_ENV": "prod"},
     {},
 ]:

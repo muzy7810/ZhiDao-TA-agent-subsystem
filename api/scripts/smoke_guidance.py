@@ -63,13 +63,12 @@ now = datetime.now(timezone.utc)
 for pct in [19.99, 20]:
     sample = ProgressSnapshot(id=99, progress_pct=pct, snapshot_at=now, metrics={})
     check("进度边界" + str(pct), bool(signals(sample, now=now)) == (pct < 20))
+sample = ProgressSnapshot(id=99, progress_pct=0, snapshot_at=now, metrics={"assessment_mode": "rule_fallback"})
+check("仅结构的低分不能产生低进度高风险", not signals(sample, now=now))
 sample = ProgressSnapshot(id=99, progress_pct=40, snapshot_at=now - timedelta(days=3), metrics={"commits_7d": 0})
 check("旧Git恰好3天失活", signals(sample, now=now)[0][0] == "no_activity")
 sample.snapshot_at += timedelta(seconds=1)
 check("不足3天不失活", not signals(sample, now=now))
-for commits in [9, 10]:
-    sample.metrics = {"commits_7d": commits, "markers": {"test": False}}
-    check("Git测试阈值" + str(commits), bool(signals(sample, now=now)) == (commits == 10))
 sample.metrics = {"commits_7d": 20}
 check("旧快照测试证据未知不误报", not signals(sample, now=now))
 archive = SourceArchive(id=9, uploaded_at=now - timedelta(days=3), features={"source_files": 1, "markers": {"test": False}})
@@ -78,6 +77,15 @@ sample.metrics = {"commits_7d": None}
 check("每日新快照不掩盖ZIP失活", {s[0] for s in signals(sample, archive, now)} == {"no_activity", "test_missing"})
 archive.features["markers"]["test"] = True
 check("有测试不报缺失", [s[0] for s in signals(sample, archive, now)] == ["no_activity"])
+fresh = SourceArchive(id=10, uploaded_at=now, features={"source_files": 1, "markers": {"test": False}})
+check("新 ZIP 只更新活跃度，不替换快照结构证据", not signals(sample, archive, now, activity_archive=fresh))
+git_snapshot = ProgressSnapshot(id=2, progress_pct=50, snapshot_at=now, metrics={
+    "source": "git", "source_files": 2, "commits_7d": 0, "markers": {"test": False}, "evidence": {},
+})
+check("Git 快照不借用 ZIP 标记或上传时间", [r[0] for r in signals(git_snapshot, archive, now)] == ["test_missing"])
+git_snapshot.metrics["evidence"]["tree_truncated"] = True
+check("结构扫描不完整不下缺失测试结论", not signals(git_snapshot, archive, now))
+
 with SessionLocal() as db:
     db.add(ProgressSnapshot(team_id=1, progress_pct=10, snapshot_at=(now - timedelta(days=3)).replace(tzinfo=None),
                             metrics={"commits_7d": 0}))
@@ -87,6 +95,13 @@ check("助教只扫所带组", c.post("/api/v1/risks/scan", headers=headers["ta"
 check("重复扫描去重", c.post("/api/v1/risks/scan", headers=headers["ta"]).json() == {"created": 0, "skipped": 2})
 check("教师扫描其他组", c.post("/api/v1/risks/scan", headers=headers["teacher"]).json()["created"] == 1)
 check("助教列表按组隔离", c.get("/api/v1/risks", headers=headers["ta"]).json()["total"] == 2)
+risks = c.get("/api/v1/risks", headers=headers["ta"]).json()["items"]
+check("风险列表高优线索先于一般线索", [row["level"] for row in risks] == ["high", "medium"])
+ta_teams = {row["id"]: row for row in c.get("/api/v1/dashboard/teams", headers=headers["ta"]).json()}
+teacher_teams = {row["id"]: row for row in c.get("/api/v1/dashboard/teams", headers=headers["teacher"]).json()}
+check("看板风险计数遵守所带组与教师范围",
+      foreign_id not in ta_teams and teacher_teams[foreign_id]["high_risk_count"] == 1 and
+      ta_teams[1]["open_risk_count"] == 2 and ta_teams[1]["high_risk_count"] == 1)
 check("跨组筛选404", c.get(f"/api/v1/risks?team_id={foreign_id}", headers=headers["ta"]).status_code == 404)
 check("无效状态422", c.get("/api/v1/risks?status=bad", headers=headers["ta"]).status_code == 422)
 with SessionLocal() as db:
@@ -96,9 +111,15 @@ check("跨组处置404", c.patch(f"/api/v1/risks/{foreign_risk}", headers=header
 check("风险处置", c.patch(f"/api/v1/risks/{risk}", headers=headers["ta"], json={"status": "resolved"}).status_code == 200)
 check("处置幂等", c.patch(f"/api/v1/risks/{risk}", headers=headers["ta"], json={"status": "resolved"}).status_code == 200)
 check("禁止覆盖已处置", c.patch(f"/api/v1/risks/{risk}", headers=headers["ta"], json={"status": "ignored"}).status_code == 409)
+entry = next(row for row in c.get("/api/v1/dashboard/teams", headers=headers["ta"]).json() if row["id"] == 1)
+check("关闭风险不再计入工作台待办", entry["open_risk_count"] == 1 and entry["high_risk_count"] == 0)
 with SessionLocal() as db:
     check("处置审计一次", db.query(OperationLog).filter_by(action="risk_handle").count() == 1)
-check("持续风险可重新提醒", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 1)
+check("相同证据不重开已处置线索", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 0)
+with SessionLocal() as db:
+    db.add(ProgressSnapshot(team_id=1, progress_pct=8, snapshot_at=now.replace(tzinfo=None), metrics={}))
+    db.commit()
+check("新的低进度快照可触发线索", c.post("/api/v1/risks/scan", headers=headers["ta"]).json()["created"] == 1)
 
 # 调度真实公共入口、无模型降级及同日幂等。
 
@@ -157,6 +178,12 @@ check("学生未读数量",c.get("/api/v1/notifications/unread-count",headers=he
 check("同组各自收到一条",c.get("/api/v1/notifications",headers=headers["member"]).json()["total"]==1)
 check("他组无消息",c.get("/api/v1/notifications",headers=headers["other"]).json()["total"]==0)
 check("学生不暴露收件人信息","recipients" not in c.get("/api/v1/notifications",headers=headers["student"]).json()["items"][0])
+my_notice = c.get(f"/api/v1/notifications?notification_id={notification_id}", headers=headers["student"]).json()["items"][0]
+check("本组提醒显示课题组且不暴露收件信息",
+      my_notice["current_team"] and my_notice["team_no"] == "G01" and my_notice["team_name"] and
+      "recipients" not in my_notice and "read_count" not in my_notice)
+check("提醒记录编号不绕过收件范围",
+      c.get(f"/api/v1/notifications?notification_id={notification_id}", headers=headers["other"]).json()["total"] == 0)
 check("他组不能标已读",c.patch(f"/api/v1/notifications/{notification_id}/read",headers=headers["other"]).status_code==404)
 r=c.patch(f"/api/v1/notifications/{notification_id}/read",headers=headers["student"])
 check("本人标已读",r.status_code==200)
@@ -165,6 +192,11 @@ check("本人未读清零",c.get("/api/v1/notifications/unread-count",headers=he
 check("不影响同组其他人的未读",c.get("/api/v1/notifications/unread-count",headers=headers["member"]).json()["unread_count"]==1)
 check("未读筛选",c.get("/api/v1/notifications?unread_only=true",headers=headers["student"]).json()["total"]==0)
 check("教师可看发送记录",c.get("/api/v1/notifications",headers=headers["teacher"]).json()["total"]==1)
+delivery = c.get(f"/api/v1/notifications?team_id=1&notification_id={notification_id}",
+                 headers=headers["ta"]).json()["items"][0]
+check("回执保留固定人数，只提供实时已读汇总",
+      delivery["id"] == notification_id and delivery["recipients"] == 3 and delivery["read_count"] == 1 and
+      delivery["team_no"] == "G01" and "current_team" not in delivery)
 check("管理员不读教学消息",c.get("/api/v1/notifications",headers=headers["admin"]).status_code==403)
 with SessionLocal() as db:
     check("消息正文不复制",db.query(Notification).count()==1 and db.query(NotificationRead).count()==3)
@@ -173,6 +205,15 @@ with SessionLocal() as db:
     db.commit()
     check("发送审计不含正文", "测试消息" not in str(db.query(OperationLog).filter_by(action="notification_send").one().detail))
 check("转组仍保留本人历史收件",c.get("/api/v1/notifications",headers=headers["student"]).json()["total"]==1)
+old_notice = c.get("/api/v1/notifications", headers=headers["student"]).json()["items"][0]
+check("转组后不返回原组当前资料或导航权限",
+      not old_notice["current_team"] and old_notice["team_no"] is None and old_notice["team_name"] is None)
+with SessionLocal() as db:
+    db.query(Team).filter_by(id=1).update({"ta_id": None})
+    db.commit()
+check("取消助教指派后原提醒回执亦不可访问",
+      c.get(f"/api/v1/notifications?notification_id={notification_id}", headers=headers["ta"]).json()["total"] == 0 and
+      c.get(f"/api/v1/notifications?team_id=1&notification_id={notification_id}", headers=headers["ta"]).status_code == 404)
 
 from app.api import admin as admin_api  # noqa: E402
 

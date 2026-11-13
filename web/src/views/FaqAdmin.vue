@@ -1,11 +1,12 @@
 <template>
   <div class="view view-faqadmin">
     <PageHeader
-      title="FAQ 审核与维护"
-      description="审核候选问题、维护标准答案；确认入库后供学生检索与问答匹配。"
+      title="常见问题审核"
+      description="整理学生常问的问题。发布的答案会出现在学生的常见问题和问答中。"
     />
     <el-tabs v-model="tab">
       <el-tab-pane label="候选审核队列" name="candidates">
+        <p>仅显示所带组的候选。发布后所有用户可见；发布前请改成通用问法并移除个人或组内信息。</p>
         <el-table :data="candidates" v-loading="loading" size="small">
           <el-table-column
             prop="question"
@@ -31,7 +32,7 @@
             </template>
           </el-table-column>
           <template #empty
-            >暂无候选问题（学生提问未命中 FAQ 时自动沉淀）</template
+            >暂无待审核问题</template
           >
         </el-table>
       </el-tab-pane>

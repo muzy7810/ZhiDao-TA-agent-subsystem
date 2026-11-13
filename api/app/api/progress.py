@@ -1,6 +1,7 @@
 """进度感知：本地源码ZIP、工期基线、模型状态及不可变证据快照。"""
 import asyncio
 import hashlib
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,7 +26,12 @@ from app.schemas.progress import RefreshIn, RepoIn, ScheduleIn
 from app.services.llm_gateway import chat_once
 from app.services.progress.analyzer import validate_repo_url
 from app.services.progress.evaluation import schedule_status
-from app.services.progress.job import analyze_and_snapshot, archive_out
+from app.services.progress.job import (
+    AssessmentConflict,
+    analyze_and_snapshot,
+    archive_out,
+    find_requested_snapshot,
+)
 from app.services.progress.source import MAX_UPLOAD, analyze_zip
 
 progress_router = APIRouter(prefix="/progress", tags=["progress"], route_class=ProgressRoute)
@@ -36,6 +42,10 @@ def _member_team(db, user, team_id):
     if team.id != team_id:
         raise HTTPException(404, "课题组不存在")
     return team
+
+
+def _github_available():
+    return shutil.which("git") is not None
 
 
 def _leader(db, user, team):
@@ -67,6 +77,8 @@ def bind_repo(team_id: int, body: RepoIn, user: User = Depends(get_current_user)
     team = _member_team(db, user, team_id)
     url = (body.repo_url or "").strip()
     if url:
+        if not _github_available():
+            raise HTTPException(503, "暂时无法从 GitHub 读取源码，请上传 ZIP。")
         try:
             url = validate_repo_url(url)
         except ValueError as exc:
@@ -148,10 +160,22 @@ def upload_archive(team_id: int, file: UploadFile = File(...), user: User = Depe
 async def refresh_progress(team_id: int, body: RefreshIn | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
     source = body.source if body else "zip"
+    request_key = str(body.request_key) if body and body.request_key else None
+    if source == "git" and not _github_available():
+        receipt = find_requested_snapshot(db, team.id, user.id, request_key) if request_key else None
+        if receipt:
+            if (receipt.metrics or {}).get("source") != source:
+                raise HTTPException(409, "此请求已用于另一种源码，请重新发起评估")
+            return _snapshot_out(receipt)
+        raise HTTPException(503, "暂时无法从 GitHub 读取源码，请上传 ZIP。")
     try:
         snapshot = await anyio.to_thread.run_sync(
-            lambda: asyncio.run(analyze_and_snapshot(db, team, source=source, chat=chat_once)))
+            lambda: asyncio.run(analyze_and_snapshot(db, team, source=source, chat=chat_once,
+                                                     request_user_id=user.id, request_key=request_key)))
         return _snapshot_out(snapshot)
+    except AssessmentConflict as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc))
     except ValueError as exc:
         db.rollback()
         raise HTTPException(400, str(exc))
@@ -161,13 +185,17 @@ async def refresh_progress(team_id: int, body: RefreshIn | None = None, user: Us
 
 
 @progress_router.get("/{team_id}")
-def get_progress(team_id: int, limit: int = 30, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_progress(team_id: int, limit: int = 30, request_key: uuid.UUID | None = None,
+                 user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     team = _member_team(db, user, team_id)
     history = db.query(ProgressSnapshot).filter(ProgressSnapshot.team_id == team.id).order_by(ProgressSnapshot.id.desc()).limit(max(1, min(limit, 100))).all()
     archive = db.query(SourceArchive).filter(SourceArchive.team_id == team.id).order_by(SourceArchive.id.desc()).first()
     member = db.query(TeamMember).filter(TeamMember.team_id == team.id, TeamMember.student_id == user.id).first()
+    receipt = find_requested_snapshot(db, team.id, user.id, str(request_key)) if request_key else None
     return {"current": _snapshot_out(history[0]) if history else None,
+            "requested_snapshot": _snapshot_out(receipt) if receipt else None,
             "history": [_snapshot_out(s) for s in history], "archive": archive_out(archive) if archive else None,
             "repo_url": team.repo_url,
+            "github_available": _github_available(),
             "schedule": schedule_status(team.project_start_date, team.project_total_days, datetime.now(timezone.utc)),
             "is_leader": bool(member and member.is_leader)}

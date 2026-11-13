@@ -43,7 +43,27 @@ def archive_out(a):
             "source_files": a.features["source_files"], "total_source_lines": a.features["total_source_lines"]}
 
 
-async def analyze_and_snapshot(db, team, trigger="manual", source="zip", *, chat=None, now=None):
+class AssessmentConflict(Exception):
+    pass
+
+
+def find_requested_snapshot(db, team_id, user_id, request_key):
+    return db.query(ProgressSnapshot).filter_by(
+        team_id=team_id, request_user_id=user_id, request_key=request_key
+    ).first()
+
+
+def _replay(db, team_id, user_id, request_key, source):
+    if request_key is not None:
+        existing = find_requested_snapshot(db, team_id, user_id, request_key)
+        if existing and (existing.metrics or {}).get("source") != source:
+            raise AssessmentConflict("此请求已用于另一种源码，请重新发起评估")
+        return existing
+    return None
+
+
+async def analyze_and_snapshot(db, team, trigger="manual", source="zip", *, chat=None, now=None,
+                               request_user_id=None, request_key=None):
     """调用方负责鉴权；每次调用使用独立Session，成功提交，异常由调用方回滚。
 
     source="zip" 基于最新上传的源码包（默认）；source="git" 基于绑定的公开仓库
@@ -55,7 +75,14 @@ async def analyze_and_snapshot(db, team, trigger="manual", source="zip", *, chat
         raise ValueError("不支持的快照触发方式")
     if source not in {"zip", "git"}:
         raise ValueError("不支持的进度数据来源")
-    team = db.query(Team).filter(Team.id == team.id).populate_existing().with_for_update(nowait=True).one()
+    team_id = team.id
+    existing = _replay(db, team_id, request_user_id, request_key, source)
+    if existing:
+        return existing
+    team = db.query(Team).filter(Team.id == team_id).populate_existing().with_for_update(nowait=True).one()
+    existing = _replay(db, team_id, request_user_id, request_key, source)
+    if existing:
+        return existing
     now = now or datetime.now(timezone.utc)
     scheduled_day = now.astimezone(timezone(timedelta(hours=8))).date() if trigger == "scheduled" else None
     if scheduled_day:
@@ -107,12 +134,15 @@ async def analyze_and_snapshot(db, team, trigger="manual", source="zip", *, chat
         "markers": features["markers"], "diagnostics": features.get("diagnostics", []),
         "source_files": features["source_files"], "total_source_lines": features["total_source_lines"],
         "schedule": result["schedule"], "rule": result["rule"], "model": result["model"],
-        "assessment_mode": "llm" if result["model"] else "rule_fallback", "warning": result["warning"],
+        "assessment_mode": ("review" if result["alignment"] == "mismatch" else
+                            "llm" if result["model"] else "rule_fallback"),
+        "evidence_alignment": result["alignment"], "warning": result["warning"],
         "next_steps": result["next_steps"], "algorithm_version": "git-evidence-v1" if source == "git" else "zip-evidence-v3",
         "source": source,
         "evidence": {"archive": archive_out(archive) if archive else None,
             "repo_url": team.repo_url if source == "git" else None,
             "recent_commits": features.get("recent_commits", [])[:10] if source == "git" else None,
+            "git_tree": features.get("git_tree") if source == "git" else None,
             "plan_id": plan.id if plan else None,
             "plan_version": plan.version if plan else None, "plan_taskbook_id": plan.task_book_id if plan else None,
             "taskbook": taskbook, "tasks": task_data, "tree": evidence_tree,
@@ -128,12 +158,16 @@ async def analyze_and_snapshot(db, team, trigger="manual", source="zip", *, chat
         metrics["evidence"]["limitations"].append(
             "Git模式：活跃度来自公开仓库浅克隆（前200个提交），未核验提交者身份；静态结构未执行代码。")
     snapshot = ProgressSnapshot(team_id=team.id, scheduled_day=scheduled_day, snapshot_at=now.replace(tzinfo=None), stage=result["stage"],
-        progress_pct=result["progress_pct"], metrics=metrics, trigger=trigger, detail=result["detail"])
+        progress_pct=result["progress_pct"], metrics=metrics, trigger=trigger, detail=result["detail"],
+        request_user_id=request_user_id if request_key is not None else None, request_key=request_key)
     db.add(snapshot)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
+        existing = _replay(db, team_id, request_user_id, request_key, source)
+        if existing:
+            return existing
         if scheduled_day:
             existing = db.query(ProgressSnapshot).filter_by(team_id=team.id, scheduled_day=scheduled_day).first()
             if existing:

@@ -27,9 +27,12 @@ const detail = (e, fallback) => {
 }
 
 export const api = {
+  getEntryOptions: () => http.get('/auth/entry-options'),
+  demoLogin: (roleKey) => http.post('/auth/demo-login', { role_key: roleKey }),
   login: (data) => http.post('/auth/login', data),
   changePassword: (data) => http.post('/auth/change-password', data),
   getMyTeam: () => http.get('/teams/my'),
+  getChatReceipt: (key) => http.get(`/agent/chat/receipts/${key}`),
   getPersonas: () => http.get('/personas'),
   listSessions: (includeArchived = true, keyword = '') =>
     http.get('/sessions', {
@@ -47,8 +50,8 @@ export const api = {
   getPlan: (version) => http.get('/plan', { params: version ? { version } : {} }),
   generatePlan: (taskBookId) => http.post('/plan/generate', { task_book_id: taskBookId, mode:"auto" }, {timeout:180000}),
   createTask: (data) => http.post('/plan/tasks', data),
-  patchTask: (id, data) => http.patch(`/plan/tasks/${id}`, data),
-  deleteTask: (id) => http.delete(`/plan/tasks/${id}`),
+  patchTask: (id, data, revision) => http.patch(`/plan/tasks/${id}`, data, { headers: { "X-Task-Revision": revision } }),
+  deleteTask: (id, revision) => http.delete(`/plan/tasks/${id}`, { headers: { "X-Task-Revision": revision } }),
   updateMySkills: (tags) => http.patch('/teams/my/skills', { skill_tags: tags }),
 }
 

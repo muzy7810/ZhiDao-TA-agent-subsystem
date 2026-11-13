@@ -9,3 +9,6 @@ __pycache__
 *.db
 *.log
 .local-transfer
+
+scripts/serve_browser_fixture.py
+scripts/serve_rc_demo.py

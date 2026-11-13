@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 
@@ -29,3 +29,35 @@ class LoginOut(BaseModel):
     token_type: str = "bearer"
     must_change_password: bool
     user: UserOut
+
+
+class DemoLoginIn(BaseModel):
+    role_key: Literal[
+        "admin",
+        "teacher",
+        "ta",
+        "student_leader",
+        "student_member",
+    ]
+
+
+class DemoRoleOut(BaseModel):
+    key: str
+    label: str
+    username: str
+    role: str
+    write_scope: str
+    recommendation: str
+
+
+class AccountAccessOut(BaseModel):
+    mode: Literal["admin_managed"] = "admin_managed"
+    title: str
+    summary: str
+    request_url: str | None = None
+
+
+class EntryOptionsOut(BaseModel):
+    demo_login_enabled: bool
+    demo_roles: list[DemoRoleOut]
+    account_access: AccountAccessOut

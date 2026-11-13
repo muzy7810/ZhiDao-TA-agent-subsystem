@@ -1,10 +1,11 @@
 """教师/助教看板：全组进度红黄绿汇总。"""
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_teaching_team
 from app.database import get_db
-from app.models import ProgressSnapshot, Team, TeamMember, User
+from app.models import ProgressSnapshot, RiskRecord, Team, TeamMember, User
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -13,7 +14,7 @@ dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """组进度汇总：teacher 全量、ta 所带组，其他角色403。
 
-    health：green ≥60 / yellow 20-59 / red <20 / none 无快照（没有快照不等于落后）。
+    health：green ≥60 / yellow 20-59 / red <20 / review 待核对（含规则降级）/ none 无快照。
     """
     if user.role == "teacher":
         teams = db.query(Team).order_by(Team.team_no).all()
@@ -21,6 +22,15 @@ def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depend
         teams = db.query(Team).filter(Team.ta_id == user.id).order_by(Team.team_no).all()
     else:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "看板面向教师/助教账号")
+
+    team_ids = [team.id for team in teams]
+    risk_counts = {
+        tid: (total, high) for tid, total, high in db.query(
+            RiskRecord.team_id, func.count(RiskRecord.id),
+            func.count(case((RiskRecord.level == "high", 1))),
+        ).filter(RiskRecord.team_id.in_(team_ids), RiskRecord.status == "open")
+        .group_by(RiskRecord.team_id)
+    }
 
     items = []
     for t in teams:
@@ -31,7 +41,11 @@ def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depend
             .first()
         )
         pct = float(snap.progress_pct) if snap is not None and snap.progress_pct is not None else None
-        if pct is None:
+        metrics = (snap.metrics or {}) if snap is not None else {}
+        if metrics.get("evidence_alignment") == "mismatch" or metrics.get("assessment_mode") == "rule_fallback":
+            health = "review"
+            pct = None
+        elif pct is None:
             health = "none"
         elif pct >= 60:
             health = "green"
@@ -51,6 +65,8 @@ def dashboard_teams(user: User = Depends(get_current_user), db: Session = Depend
                 "progress_pct": pct,
                 "snapshot_at": snap.snapshot_at.isoformat() + "Z" if snap else None,
                 "health": health,
+                "open_risk_count": risk_counts.get(t.id, (0, 0))[0],
+                "high_risk_count": risk_counts.get(t.id, (0, 0))[1],
             }
         )
     return items

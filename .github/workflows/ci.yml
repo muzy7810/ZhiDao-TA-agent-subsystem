@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -31,6 +32,10 @@ jobs:
           cache-dependency-path: api/requirements.txt
       - name: 安装依赖
         run: pip install -r api/requirements.txt ruff
+      - name: API 生产镜像包含 Git
+        run: |
+          docker build -t zhidao-ci-api ./api
+          docker run --rm zhidao-ci-api git --version
       - name: Lint
         run: ruff check api/app api/scripts
       - name: 隔离套件与全部活跃接口成功契约
@@ -71,3 +76,16 @@ jobs:
       - name: 构建
         working-directory: web
         run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: api/requirements.txt
+      - name: 浏览器验收依赖
+        working-directory: web
+        run: |
+          python -m pip install -r ../api/requirements.txt
+          npx playwright install --with-deps chromium
+      - name: 隔离数据的角色旅程与聊天故障回归
+        working-directory: web
+        run: npm run test:e2e

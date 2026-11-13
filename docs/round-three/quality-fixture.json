@@ -1,0 +1,442 @@
+{
+  "cases": [
+    {
+      "case": "no-source",
+      "http": 400,
+      "expected": "requires actual code input; no assessment",
+      "body": {
+        "detail": "请先上传本地源码ZIP"
+      }
+    },
+    {
+      "case": "match_no_tests",
+      "sha256": "b92e533d43391949f25c70c0c5bb8b641998b329de2fd885158ba93a256b076f",
+      "oracle": "implements reservation and expiry only, no tests, no database or execution evidence",
+      "http": 200,
+      "snapshot_id": 2,
+      "stage": "开发",
+      "score": 40.0,
+      "assessment_mode": "rule_fallback",
+      "alignment": "unknown",
+      "source_files": 1,
+      "rule": {
+        "stage": "开发",
+        "progress": 40,
+        "structure_score": 40,
+        "checks": [
+          {
+            "label": "有效源码",
+            "found": true,
+            "points": 30,
+            "maximum": 30,
+            "paths": [
+              "api/booking.py"
+            ],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "接口结构",
+            "found": true,
+            "points": 10,
+            "maximum": 10,
+            "paths": [
+              "api/booking.py"
+            ],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "模型/算法结构",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "测试文件",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "部署配置",
+            "found": false,
+            "points": 0,
+            "maximum": 5,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "设计文档",
+            "found": false,
+            "points": 0,
+            "maximum": 15,
+            "paths": [],
+            "limitation": "仅在没有源码时计15分，不与源码分叠加"
+          }
+        ],
+        "formula": "无任务基线，规则=结构代理分"
+      },
+      "recommendations": [
+        {
+          "priority": "P1",
+          "action": "补齐核心功能的自动化测试",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P1",
+          "action": "补齐启动与部署配置",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P2",
+          "action": "逐项核对项目书验收条件与实际成果",
+          "basis": "静态分析没有执行代码，不能验证功能正确性",
+          "acceptance": "记录每项要求的实现位置、验证步骤和结果",
+          "source": "规则"
+        }
+      ],
+      "code_evidence": [
+        {
+          "path": "api/booking.py",
+          "imports": [],
+          "definitions": [
+            "reserve",
+            "expires"
+          ],
+          "syntax_status": "parsed",
+          "truncated": false,
+          "has_implementation": true,
+          "ml_structure": false
+        }
+      ]
+    },
+    {
+      "case": "wrong",
+      "sha256": "8ae5076c64c7b8eeb12eed703a68a0f09fc8a8cc80efddab47490854b6b70342",
+      "oracle": "unrelated; never treat as reservation completion",
+      "http": 200,
+      "snapshot_id": 3,
+      "stage": "开发",
+      "score": 40.0,
+      "assessment_mode": "rule_fallback",
+      "alignment": "unknown",
+      "source_files": 1,
+      "rule": {
+        "stage": "开发",
+        "progress": 40,
+        "structure_score": 40,
+        "checks": [
+          {
+            "label": "有效源码",
+            "found": true,
+            "points": 30,
+            "maximum": 30,
+            "paths": [
+              "api/tax.py"
+            ],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "接口结构",
+            "found": true,
+            "points": 10,
+            "maximum": 10,
+            "paths": [
+              "api/tax.py"
+            ],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "模型/算法结构",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "测试文件",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "部署配置",
+            "found": false,
+            "points": 0,
+            "maximum": 5,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "设计文档",
+            "found": false,
+            "points": 0,
+            "maximum": 15,
+            "paths": [],
+            "limitation": "仅在没有源码时计15分，不与源码分叠加"
+          }
+        ],
+        "formula": "无任务基线，规则=结构代理分"
+      },
+      "recommendations": [
+        {
+          "priority": "P1",
+          "action": "补齐核心功能的自动化测试",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P1",
+          "action": "补齐启动与部署配置",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P2",
+          "action": "逐项核对项目书验收条件与实际成果",
+          "basis": "静态分析没有执行代码，不能验证功能正确性",
+          "acceptance": "记录每项要求的实现位置、验证步骤和结果",
+          "source": "规则"
+        }
+      ],
+      "code_evidence": [
+        {
+          "path": "api/tax.py",
+          "imports": [],
+          "definitions": [
+            "calculate_vat"
+          ],
+          "syntax_status": "parsed",
+          "truncated": false,
+          "has_implementation": true,
+          "ml_structure": false
+        }
+      ]
+    },
+    {
+      "case": "skeleton",
+      "sha256": "18f879184264ba3e14bbc9f1c8f6d54cda8f07c2fe558397500815417b0fa7f0",
+      "oracle": "names only; no implementation",
+      "http": 200,
+      "snapshot_id": 4,
+      "stage": "规划",
+      "score": 0.0,
+      "assessment_mode": "rule_fallback",
+      "alignment": "unknown",
+      "source_files": 1,
+      "rule": {
+        "stage": "规划",
+        "progress": 0,
+        "structure_score": 0,
+        "checks": [
+          {
+            "label": "有效源码",
+            "found": false,
+            "points": 0,
+            "maximum": 30,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "接口结构",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "模型/算法结构",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "测试文件",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "部署配置",
+            "found": false,
+            "points": 0,
+            "maximum": 5,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "设计文档",
+            "found": false,
+            "points": 0,
+            "maximum": 15,
+            "paths": [],
+            "limitation": "仅在没有源码时计15分，不与源码分叠加"
+          }
+        ],
+        "formula": "无任务基线，规则=结构代理分"
+      },
+      "recommendations": [
+        {
+          "priority": "P1",
+          "action": "补齐核心功能的自动化测试",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P1",
+          "action": "补齐启动与部署配置",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P2",
+          "action": "逐项核对项目书验收条件与实际成果",
+          "basis": "静态分析没有执行代码，不能验证功能正确性",
+          "acceptance": "记录每项要求的实现位置、验证步骤和结果",
+          "source": "规则"
+        }
+      ],
+      "code_evidence": [
+        {
+          "path": "api/booking.py",
+          "imports": [],
+          "definitions": [
+            "reserve",
+            "expires"
+          ],
+          "syntax_status": "parsed",
+          "truncated": false,
+          "has_implementation": false,
+          "ml_structure": false
+        }
+      ]
+    },
+    {
+      "case": "partial",
+      "sha256": "4c6ecdbdf7f38a9361bab363fbba468d7358c46ae5eccfaf2871c354b2716282",
+      "oracle": "only reserve; no expiry and no validation test",
+      "http": 200,
+      "snapshot_id": 5,
+      "stage": "开发",
+      "score": 40.0,
+      "assessment_mode": "rule_fallback",
+      "alignment": "unknown",
+      "source_files": 1,
+      "rule": {
+        "stage": "开发",
+        "progress": 40,
+        "structure_score": 40,
+        "checks": [
+          {
+            "label": "有效源码",
+            "found": true,
+            "points": 30,
+            "maximum": 30,
+            "paths": [
+              "api/booking.py"
+            ],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "接口结构",
+            "found": true,
+            "points": 10,
+            "maximum": 10,
+            "paths": [
+              "api/booking.py"
+            ],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "模型/算法结构",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "测试文件",
+            "found": false,
+            "points": 0,
+            "maximum": 10,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "部署配置",
+            "found": false,
+            "points": 0,
+            "maximum": 5,
+            "paths": [],
+            "limitation": "静态结构信号，不证明功能已实现或运行通过"
+          },
+          {
+            "label": "设计文档",
+            "found": false,
+            "points": 0,
+            "maximum": 15,
+            "paths": [],
+            "limitation": "仅在没有源码时计15分，不与源码分叠加"
+          }
+        ],
+        "formula": "无任务基线，规则=结构代理分"
+      },
+      "recommendations": [
+        {
+          "priority": "P1",
+          "action": "补齐核心功能的自动化测试",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P1",
+          "action": "补齐启动与部署配置",
+          "basis": "源码中未检测到对应结构",
+          "acceptance": "提供可复现命令、执行结果和失败项清单",
+          "source": "规则"
+        },
+        {
+          "priority": "P2",
+          "action": "逐项核对项目书验收条件与实际成果",
+          "basis": "静态分析没有执行代码，不能验证功能正确性",
+          "acceptance": "记录每项要求的实现位置、验证步骤和结果",
+          "source": "规则"
+        }
+      ],
+      "code_evidence": [
+        {
+          "path": "api/booking.py",
+          "imports": [],
+          "definitions": [
+            "reserve"
+          ],
+          "syntax_status": "parsed",
+          "truncated": false,
+          "has_implementation": true,
+          "ml_structure": false
+        }
+      ]
+    }
+  ]
+}

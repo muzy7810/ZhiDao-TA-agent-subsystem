@@ -1,80 +1,33 @@
 <template>
   <div class="snapshot-view" v-if="snapshot">
+    <section class="finding" aria-label="评估发现">
+      <el-tag v-if="mismatch || rulesOnly" type="warning" effect="plain">待核对 · 暂不估计</el-tag>
+      <h3>{{ finding.title }}</h3>
+      <p>{{ finding.description }}</p>
+      <p class="assessment-note">
+        <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+        <span>评估供核对进展使用，不是验收结果或成绩。智导只检查资料，没有运行代码或测试。</span>
+      </p>
+    </section>
     <el-alert
-      v-if="
-        e.plan_taskbook_id &&
-        e.taskbook?.id &&
-        e.plan_taskbook_id !== e.taskbook.id
-      "
+      v-if="e.plan_taskbook_id && e.taskbook?.id && e.plan_taskbook_id !== e.taskbook.id"
       type="info"
       :closable="false"
-      title="这份快照中的规划来自较早任务书；已分别保留规划和当前任务书依据，请核对范围变化。"
+      title="当时的规划依据是较早的任务书。请核对规划任务是否仍符合新要求。"
     />
     <el-alert
-      v-if="m.warning"
-      :title="m.warning"
-      type="warning"
-      show-icon
+      v-if="m.warning && !mismatch"
+      :title="m.assessment_mode === 'rule_fallback'
+        ? '本次未使用 AI 建议；下方建议来自已记录的任务和源码结构检查。'
+        : m.warning"
+      type="info"
       :closable="false"
+      show-icon
     />
-    <div class="snapshot-summary">
-      <article>
-        <span>估计完成度</span
-        ><strong>{{ number(snapshot.progress_pct) }}<small>%</small></strong
-        ><el-progress
-          :percentage="Number(snapshot.progress_pct) || 0"
-          :show-text="false"
-        />
-        <p>
-          {{ snapshot.stage }} ·
-          {{ m.assessment_mode === "llm" ? "规则与模型融合" : "规则估算" }}
-        </p>
-      </article>
-      <article>
-        <span>工期参考进度</span
-        ><strong
-          >{{ schedule.configured ? number(schedule.expected_pct) : "—"
-          }}<small v-if="schedule.configured">%</small></strong
-        >
-        <p>
-          {{
-            schedule.configured
-              ? `已用 ${schedule.elapsed_days} / ${schedule.total_days} 天`
-              : "尚未设置工期"
-          }}
-        </p>
-      </article>
-      <article>
-        <span>与工期参考偏差</span
-        ><strong :class="{ negative: schedule.gap_pct < -10 }"
-          >{{ schedule.configured ? signed(schedule.gap_pct) : "—"
-          }}<small v-if="schedule.configured">pp</small></strong
-        >
-        <p>
-          {{ schedule.status || "等待评估"
-          }}{{
-            schedule.configured ? ` · 剩余 ${schedule.remaining_days} 天` : ""
-          }}
-        </p>
-      </article>
-      <article>
-        <span>任务完成率 · 人工自报</span
-        ><strong
-          >{{ m.task_progress == null ? "—" : Math.round(m.task_progress * 100)
-          }}<small v-if="m.task_progress != null">%</small></strong
-        >
-        <p>需与实际成果及验收记录核对</p>
-      </article>
-    </div>
-    <p class="assessment-note">
-      <el-icon><InfoFilled /></el-icon
-      >完成度为证据支持的估算；静态分析未运行代码、训练、测试或部署。时间流逝不增加完成度。
-    </p>
     <el-card shadow="never" class="snapshot-section"
       ><template #header
         ><div class="section-title">
-          <span>下一步工作</span
-          ><span class="caption"
+          <h3>接下来做什么</h3><span class="caption"
             >{{ m.next_steps?.length || 0 }} 条建议 · 按实际交付核验</span
           >
         </div></template
@@ -101,18 +54,18 @@
                       : 'info'
                 "
                 effect="plain"
-                >{{ step.priority }} · {{ step.source }}</el-tag
+                >{{ priorityLabels[step.priority] || step.priority }} · {{ step.source }}</el-tag
               >
             </div>
-            <p>{{ step.basis }}</p>
+            <p>{{ formatBasis(step) }}</p>
             <p class="step-acceptance">
-              <strong>验收条件</strong> {{ step.acceptance }}
+              <strong>怎样确认做完</strong> {{ step.acceptance }}
             </p>
           </div>
         </li>
       </ol>
       <el-button
-        v-if="m.next_steps?.length > 3"
+        v-if="m.next_steps?.length > 1"
         class="expand-steps"
         :aria-expanded="stepsExpanded"
         aria-controls="snapshot-next-steps"
@@ -122,139 +75,197 @@
         }}</el-button
       >
     </el-card>
-    <el-card shadow="never" class="snapshot-section"
-      ><template #header
-        ><div class="section-title">
-          <span>评分与证据</span
-          ><span class="caption">{{
-            m.assessment_mode === "llm" ? "模型已参与" : "模型未参与"
-          }}</span>
-        </div></template
-      >
-      <div class="score-formula">
-        <strong>{{
-          m.model
-            ? `规则 ${m.rule?.progress ?? "—"}% × 50% ＋ 模型 ${m.model.progress}% × 50%`
-            : `本次采用规则层：${snapshot.progress_pct}%`
-        }}</strong>
-        <p>{{ m.rule?.formula || "旧快照未保存计算公式" }}</p>
-      </div>
-      <details class="evidence-details">
-        <summary>查看完整评估说明</summary>
-        <p class="reason">{{ snapshot.detail || "旧快照未保存说明" }}</p>
-      </details>
-      <el-table :data="m.rule?.checks || []" class="evidence-table"
-        ><el-table-column
-          prop="label"
-          label="结构检查"
-          width="130" /><el-table-column label="得分" width="100"
-          ><template #default="{ row }"
-            >{{ row.points }} / {{ row.maximum }}</template
-          ></el-table-column
-        ><el-table-column label="命中路径" min-width="240"
-          ><template #default="{ row }"
-            ><code v-for="path in row.paths" :key="path">{{ path }}</code
-            ><span v-if="!row.paths?.length">未发现</span></template
-          ></el-table-column
-        ><el-table-column prop="limitation" label="解释边界" min-width="210"
-      /></el-table>
-      <div v-if="m.diagnostics?.length" class="source-diagnostics">
-        <h3>需要核对的源码</h3>
-        <ul>
-          <li v-for="(d, index) in m.diagnostics" :key="index">
-            <code>{{ d.path }}</code>
-            <p>{{ d.issue }}</p>
-          </li>
-        </ul>
-      </div>
-    </el-card>
-    <el-card shadow="never" class="snapshot-section"
-      ><template #header>本次快照使用的项目资料</template>
-      <dl class="baseline-grid">
-        <div>
-          <dt>任务书</dt>
-          <dd>
-            {{
-              e.taskbook
-                ? `${e.taskbook.title} · v${e.taskbook.version}`
-                : "未提供"
-            }}
-          </dd>
-        </div>
-        <div>
-          <dt>规划与源码</dt>
-          <dd>
-            {{ e.plan_version ? `规划 v${e.plan_version}` : "未创建规划" }} ·
-            {{ e.archive?.filename || "旧快照未记录" }}
-          </dd>
-        </div>
-        <div>
-          <dt>评估时间</dt>
-          <dd>
-            {{ time(snapshot.snapshot_at) }} ·
-            {{ snapshot.trigger === "scheduled" ? "定时生成" : "手动生成" }}
-          </dd>
-        </div>
-        <div>
-          <dt>工期</dt>
-          <dd>
+    <div v-if="$slots.actions" class="snapshot-actions"><slot name="actions" /></div>
+    <details :key="snapshot.id" class="metrics-details">
+      <summary>查看估计、工期和详细依据</summary>
+      <div class="snapshot-summary">
+        <article>
+          <span>{{ rulesOnly ? "项目进展待核对" : "基于证据的进度估计" }}</span
+          ><strong>{{ snapshot.progress_pct == null || rulesOnly ? "待核对" : number(snapshot.progress_pct) }}<small v-if="snapshot.progress_pct != null && !rulesOnly">%</small></strong
+          ><el-progress
+            v-if="snapshot.progress_pct != null && !rulesOnly"
+            :percentage="Number(snapshot.progress_pct)"
+            :show-text="false"
+          />
+          <p>
+            {{ snapshot.stage }} ·
+            {{ m.assessment_mode === "llm" ? "规则与模型融合" : m.assessment_mode === "review" ? "核对源码" : "规则估算" }}
+          </p>
+        </article>
+        <article>
+          <span>工期参考进度</span
+          ><strong
+            >{{ schedule.configured ? number(schedule.expected_pct) : "—"
+            }}<small v-if="schedule.configured">%</small></strong
+          >
+          <p>
             {{
               schedule.configured
-                ? `${schedule.start_date} 至 ${schedule.end_date}`
-                : "未设置"
+                ? `已用 ${schedule.elapsed_days} / ${schedule.total_days} 天`
+                : "尚未设置工期"
             }}
-          </dd>
+          </p>
+        </article>
+        <article>
+          <span>与工期参考偏差</span
+          ><strong :class="{ negative: schedule.gap_pct < -10 }"
+            >{{ schedule.configured && !rulesOnly ? signed(schedule.gap_pct) : "—"
+            }}<small v-if="schedule.gap_pct != null && !rulesOnly">pp</small></strong
+          >
+          <p>
+            {{ rulesOnly ? "缺少可核对的项目进度" : schedule.status || "等待评估"
+            }}{{
+              schedule.configured ? ` · 剩余 ${schedule.remaining_days} 天` : ""
+            }}
+          </p>
+        </article>
+        <article>
+          <span>任务完成率 · 人工自报</span
+          ><strong
+            >{{ m.task_progress == null ? "—" : Math.round(m.task_progress * 100)
+            }}<small v-if="m.task_progress != null">%</small></strong
+          >
+          <p>需与实际成果及验收记录核对</p>
+        </article>
+      </div>
+      <el-card shadow="never" class="snapshot-section"
+        ><template #header
+          ><div class="section-title">
+            <span>评分与证据</span
+            ><span class="caption">{{
+              m.model ? "模型已参与" : "模型未参与"
+            }}</span>
+          </div></template
+        >
+        <div class="score-formula">
+          <strong>{{
+            m.assessment_mode === "review" ? "暂不估计完成度" : m.model
+              ? `规则 ${m.rule?.progress ?? "—"}% × 50% ＋ 模型 ${m.model.progress}% × 50%`
+              : `源码结构检查：${m.rule?.structure_score ?? "—"} 分（不代表项目完成）`
+          }}</strong>
+          <p>{{ m.rule?.formula || "旧快照未保存计算公式" }}</p>
         </div>
-      </dl>
-      <details class="evidence-details">
-        <summary>任务书正文与版本依据</summary>
-        <p class="caption">{{ schedule.basis }}</p>
-        <pre>{{ e.taskbook?.content || "未记录任务书正文" }}</pre>
-        <p class="hash">源码 SHA-256：{{ e.archive?.sha256 || "未记录" }}</p>
-        <p class="caption">
-          近7天源码上传 {{ m.uploads_7d ?? "—" }} 次，源码净变化
-          {{ signed(m.net_loc_7d) }} 行；上传次数不等于Git提交数。
-        </p>
-        <p class="caption">
-          算法 {{ m.algorithm_version || "历史版本" }} ·
-          {{ e.model_name || "未记录模型" }}
-        </p>
-      </details>
-      <details class="evidence-details">
-        <summary>任务状态与截止日期 · 快照时的基线</summary>
-        <ul>
-          <li v-for="task in e.tasks || []" :key="task.id">
-            <strong>{{ task.title }}</strong> ·
-            {{ statuses[task.status] || task.status }} ·
-            {{ task.due_date || "无截止日期" }}
-            <p>{{ task.description }}</p>
-          </li>
-        </ul>
-      </details>
-      <details class="evidence-details">
-        <summary>
-          目录与静态代码证据{{ e.tree_truncated ? "（目录已截断）" : "" }}
-        </summary>
-        <pre>{{ e.tree?.join("\n") || "旧快照未保存目录" }}</pre>
-        <ul>
-          <li v-for="code in e.code_evidence || []" :key="code.path">
-            <code>{{ code.path }}</code>
-            <p>
-              静态语法：{{ syntax[code.syntax_status] || code.syntax_status
-              }}{{ code.truncated ? " · 片段已截断" : "" }}
-            </p>
-            <p>
-              定义：{{ code.definitions?.join("、") || "未检出" }}；导入：{{
-                code.imports?.join("、") || "未检出"
+        <details class="evidence-details">
+          <summary>查看完整评估说明</summary>
+          <p v-if="m.warning" class="reason">{{ m.warning }}</p>
+          <p class="reason">{{ snapshot.detail || "旧快照未保存说明" }}</p>
+        </details>
+        <el-table :data="m.rule?.checks || []" class="evidence-table"
+          ><el-table-column
+            prop="label"
+            label="结构检查"
+            width="130" /><el-table-column label="得分" width="100"
+            ><template #default="{ row }"
+              >{{ row.points }} / {{ row.maximum }}</template
+            ></el-table-column
+          ><el-table-column label="命中路径" min-width="240"
+            ><template #default="{ row }"
+              ><code v-for="path in row.paths" :key="path">{{ path }}</code
+              ><span v-if="!row.paths?.length">未发现</span></template
+            ></el-table-column
+          ><el-table-column prop="limitation" label="解释边界" min-width="210"
+        /></el-table>
+        <div v-if="m.diagnostics?.length" class="source-diagnostics">
+          <h3>需要核对的源码</h3>
+          <ul>
+            <li v-for="(d, index) in m.diagnostics" :key="index">
+              <code>{{ d.path }}</code>
+              <p>{{ d.issue }}</p>
+            </li>
+          </ul>
+        </div>
+      </el-card>
+      <el-card shadow="never" class="snapshot-section"
+        ><template #header>本次快照使用的项目资料</template>
+        <dl class="baseline-grid">
+          <div>
+            <dt>任务书</dt>
+            <dd>
+              {{
+                e.taskbook
+                  ? `${e.taskbook.title} · v${e.taskbook.version}`
+                  : "未提供"
               }}
-            </p>
-          </li>
+            </dd>
+          </div>
+          <div>
+            <dt>规划与源码</dt>
+            <dd>
+              {{ e.plan_version ? `规划 v${e.plan_version}` : "未创建规划" }} ·
+              {{ e.archive?.filename || e.repo_url || "旧快照未记录" }}
+            </dd>
+          </div>
+          <div>
+            <dt>评估时间</dt>
+            <dd>
+              {{ time(snapshot.snapshot_at) }} ·
+              {{ snapshot.trigger === "scheduled" ? "定时生成" : "手动生成" }}
+            </dd>
+          </div>
+          <div>
+            <dt>工期</dt>
+            <dd>
+              {{
+                schedule.configured
+                  ? `${schedule.start_date} 至 ${schedule.end_date}`
+                  : "未设置"
+              }}
+            </dd>
+          </div>
+        </dl>
+        <details class="evidence-details">
+          <summary>任务书正文与版本依据</summary>
+          <p class="caption">{{ schedule.basis }}</p>
+          <pre>{{ e.taskbook?.content || "未记录任务书正文" }}</pre>
+          <p class="hash">源码 SHA-256：{{ e.archive?.sha256 || "未记录" }}</p>
+          <p v-if="m.source === 'git'" class="caption">
+            近 7 天仓库提交 {{ m.commits_7d ?? "—" }} 次，源码净变化 {{ signed(m.net_loc_7d) }} 行；未核实贡献者身份。
+          </p>
+          <p v-else class="caption">
+            近 7 天源码上传 {{ m.uploads_7d ?? "—" }} 次，源码净变化
+            {{ signed(m.net_loc_7d) }} 行；上传次数不等于Git提交数。
+          </p>
+          <p class="caption">
+            算法 {{ m.algorithm_version || "历史版本" }} ·
+            {{ e.model_name || "未记录模型" }}
+          </p>
+        </details>
+        <details class="evidence-details">
+          <summary>任务状态与截止日期 · 快照时的基线</summary>
+          <ul>
+            <li v-for="task in e.tasks || []" :key="task.id">
+              <strong>{{ task.title }}</strong> ·
+              {{ statuses[task.status] || task.status }} ·
+              {{ task.due_date || "无截止日期" }}
+              <p>{{ task.description }}</p>
+            </li>
+          </ul>
+        </details>
+        <details class="evidence-details">
+          <summary>
+            目录与静态代码证据{{ e.tree_truncated ? "（目录已截断）" : "" }}
+          </summary>
+          <pre>{{ e.tree?.join("\n") || "旧快照未保存目录" }}</pre>
+          <ul>
+            <li v-for="code in e.code_evidence || []" :key="code.path">
+              <code>{{ code.path }}</code>
+              <p>
+                静态语法：{{ syntax[code.syntax_status] || code.syntax_status
+                }}{{ code.truncated ? " · 片段已截断" : "" }}
+              </p>
+              <p>
+                定义：{{ code.definitions?.join("、") || "未检出" }}；导入：{{
+                  code.imports?.join("、") || "未检出"
+                }}
+              </p>
+            </li>
+          </ul>
+        </details>
+        <ul class="caption">
+          <li v-for="limit in e.limitations || []" :key="limit">{{ limit }}</li>
         </ul>
-      </details>
-      <ul class="caption">
-        <li v-for="limit in e.limitations || []" :key="limit">{{ limit }}</li>
-      </ul>
-    </el-card>
+      </el-card>
+    </details>
   </div>
 </template>
 <script setup>
@@ -265,9 +276,38 @@ const props = defineProps({ snapshot: Object });
 const m = computed(() => props.snapshot?.metrics || {}),
   e = computed(() => m.value.evidence || {}),
   schedule = computed(() => m.value.schedule || {});
+const rulesOnly = computed(() => m.value.assessment_mode === "rule_fallback");
+const mismatch = computed(() => m.value.evidence_alignment === "mismatch");
+const finding = computed(() => {
+  if (mismatch.value) return {
+    title: "源码可能与任务书不符",
+    description: "请核对任务书目标和所提交的源码。如果选错了版本或仓库，请更新源码后重新评估。",
+  };
+  if (rulesOnly.value && e.value.taskbook) return {
+    title: "已记录本次项目资料和源码检查",
+    description: "本次只检查了结构，无法确认实现是否符合任务书。请逐项核对源码和实际运行记录。",
+  };
+  if (props.snapshot?.progress_pct == null) return {
+    title: "这份记录没有进度估计",
+    description: "可以查看当时保存的资料，或提交新版源码生成评估。",
+  };
+  if (!e.value.taskbook) return {
+    title: "已检查源码结构，缺少任务书供对照",
+    description: "先补齐项目资料，再核对代码是否支持课程要求。",
+  };
+  if (m.value.evidence_alignment === "partial") return {
+    title: "找到部分与任务书相关的源码",
+    description: "请按下方建议核对还缺哪些成果，结合任务状态继续推进。",
+  };
+  return {
+    title: "已记录本次项目资料和源码检查",
+    description: "先查看下方的核对建议，再结合实际成果更新任务。",
+  };
+});
+const priorityLabels = { P0: "紧急", P1: "优先", P2: "建议" };
 const stepsExpanded = ref(false);
 const visibleSteps = computed(() =>
-  stepsExpanded.value ? m.value.next_steps : m.value.next_steps?.slice(0, 3),
+  stepsExpanded.value ? m.value.next_steps : m.value.next_steps?.slice(0, 1),
 );
 watch(
   () => props.snapshot?.id,
@@ -287,6 +327,13 @@ const statuses = {
     incomplete: "片段不完整",
     not_checked: "未检查语法",
   };
+const formatBasis = (step) => {
+  if (step.source !== "规则") return step.basis;
+  return String(step.basis || "").replace(
+    /^规划任务状态为(todo|doing|done|blocked)；/,
+    (_, status) => "规划任务状态：" + statuses[status] + "；",
+  );
+};
 const number = (n) =>
   n == null
     ? "—"
@@ -295,6 +342,38 @@ const signed = (n) => (n == null ? "—" : (n > 0 ? "+" : "") + number(n));
 const time = formatTime;
 </script>
 <style scoped>
+.finding {
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  padding: 16px 20px;
+  margin: 16px 0;
+}
+.finding h3 { margin: 8px 0; font-size: 18px; }
+.finding > p { margin: 8px 0; line-height: 1.7; }
+.finding .assessment-note { margin-bottom: 0; }
+.snapshot-view > .el-alert { margin-bottom: 12px; }
+.section-title h3 { margin: 0; font-size: 15px; }
+.snapshot-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+.snapshot-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.metrics-details {
+  margin: 16px 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  padding: 0 16px;
+}
+.metrics-details > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  color: var(--ui-primary);
+  line-height: 1.6;
+}
+.metrics-details > summary:focus-visible, .evidence-details > summary:focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 2px;
+}
+.evidence-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .expand-steps {
   margin-top: 20px;
 }

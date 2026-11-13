@@ -33,6 +33,7 @@ from app.models import User  # noqa: E402
 from app.seeds.seed import seed  # noqa: E402
 from app.services.plan_generator import PlanParseError, _extract_milestones  # noqa: E402
 from app.services.progress.source import analyze_zip  # noqa: E402
+from app.services.taskbook_structure import weekly_plan  # noqa: E402
 
 if args.live_model and not (settings.DEEPSEEK_API_KEY or settings.LLM_LOCAL):
     sys.exit("真实模型未配置，不能将本次验证标记为真实模型验收")
@@ -51,6 +52,21 @@ def check(name, condition):
     assert condition, name
     count += 1
     print("PASS", name, flush=True)
+
+
+explicit_weeks = weekly_plan("""## 第 1 周：准备
+- [x] 设计测试
+## 验收说明
+- 不应该进入任务
+## W2
+1. 实现接口
+~~~md
+## 第3周
+- 这是代码示例
+~~~
+""")
+check("普通周标题和列表可回退，忽略无关段落和代码围栏",
+      [[task["title"] for task in week["tasks"]] for week in explicit_weeks] == [["设计测试"], ["实现接口"]])
 
 
 def login(name, password):

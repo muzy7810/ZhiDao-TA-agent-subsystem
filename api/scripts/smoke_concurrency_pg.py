@@ -1,13 +1,16 @@
 """PostgreSQL真实竞争测试。仅允许名称以_adversarial结尾的空测试库。"""
 import asyncio
 import io
+import json
 import os
 import sys
 import tempfile
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from sqlalchemy.engine import make_url
@@ -27,6 +30,9 @@ from sqlalchemy.exc import OperationalError  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
+    ChatMessage,
+    ChatSession,
+    ChatTurnReceipt,
     Notification,
     NotificationRead,
     PlanTask,
@@ -96,6 +102,22 @@ with SessionLocal() as db:
     check('并发相同源码只保留一个版本', db.query(SourceArchive).count() == 1)
 
 
+assessment_key = str(uuid4())
+assessment_body = {"source": "zip", "request_key": assessment_key}
+responses = compete(lambda _: c.post('/api/v1/progress/1/refresh', headers=leader, json=assessment_body))
+check("PG 评估并发只成功或明确繁忙", all(r.status_code in (200, 409) for r in responses)
+      and any(r.status_code == 200 for r in responses))
+replayed = c.post('/api/v1/progress/1/refresh', headers=leader, json=assessment_body)
+check("PG 评估重试复用同一快照", replayed.status_code == 200 and
+      {r.json()['id'] for r in responses if r.status_code == 200} == {replayed.json()['id']})
+with SessionLocal() as db:
+    check("PG 评估并发只写一份持久快照", db.query(ProgressSnapshot).filter_by(request_key=assessment_key).count() == 1)
+mine = c.get('/api/v1/progress/1', headers=leader, params={'request_key': assessment_key})
+other = c.get('/api/v1/progress/1', headers=member, params={'request_key': assessment_key})
+check("PG 回执仅发起者可以对账", mine.json()["requested_snapshot"]["id"] == replayed.json()["id"]
+      and other.json()["requested_snapshot"] is None)
+
+
 async def no_model(*args, **kwargs):
     raise ValueError('offline test')
 
@@ -127,6 +149,53 @@ responses = compete(lambda _: c.post(f'/api/v1/plan/requests/{request_id}/review
 check('并发审批结果一致', all(r.status_code == 200 and r.json()['status'] == 'approved' for r in responses))
 with SessionLocal() as db:
     check('并发审批只新增一个任务', db.query(PlanTask).filter_by(title='approved-once').count() == 1)
+
+
+
+task = next(task for task in c.get('/api/v1/plan', headers=leader).json()['current']['tasks']
+            if task['title'] == 'approved-once')
+task_url = f"/api/v1/plan/tasks/{task['id']}"
+responses = compete(lambda i: c.patch(task_url,
+    headers={**(leader if i == 0 else member), 'X-Task-Revision': task['revision']},
+    json={'title': f'concurrent title {i}'}), workers=2)
+check('同版竞争编辑只有一个成功，旧编辑明确冲突', sorted(r.status_code for r in responses) == [200, 409])
+winning_task = next(r.json() for r in responses if r.status_code == 200)
+with SessionLocal() as db:
+    check('并发任务只保留成功的编辑', db.get(PlanTask, task['id']).title == winning_task['title'])
+check('批量编辑的旧版本整体拒绝', c.post('/api/v1/plan/tasks/bulk', headers=leader, json={
+    'action': 'edit', 'task_ids': [task['id']], 'patch': {'status': 'done'},
+    'revisions': {str(task['id']): task['revision']},
+}).status_code == 409)
+with SessionLocal() as db:
+    check('批量冲突没有改变任务状态', db.get(PlanTask, task['id']).status == task['status'])
+# Both simulated workers miss the receipt before the model returns.
+# Disable the process-local claim only for this fixture to exercise the DB guarantee.
+@contextmanager
+def other_worker(_):
+    yield True
+
+
+model_ready = threading.Barrier(2)
+
+
+async def synthetic_stream(*args, **kwargs):
+    model_ready.wait(timeout=15)
+    yield "synthetic reply to one logical chat turn"
+
+
+chat_key = str(uuid4())
+chat_body = {"message": "concurrent receipt after stream disconnect", "role_code": "backend", "request_key": chat_key}
+with patch("app.api.agents.claim_turn", other_worker), patch("app.services.agent_runtime.stream_chat", synthetic_stream):
+    chat_responses = compete(lambda _: c.post("/api/v1/agent/chat", headers=leader, json=chat_body), workers=2)
+check("PG 并发对话均返回成功终态", all(
+    r.status_code == 200 and "event: done" in r.text and "event: error" not in r.text for r in chat_responses))
+done = [json.loads(r.text.split("event: done\ndata: ", 1)[1].strip()) for r in chat_responses]
+check("PG 并发对话复用唯一会话", done[0]["session_id"] == done[1]["session_id"] and
+      sum(bool(item.get("replayed")) for item in done) == 1)
+with SessionLocal() as db:
+    check("PG 并发对话只保存一轮且无孤儿会话", db.query(ChatTurnReceipt).filter_by(request_key=chat_key).count() == 1 and
+          db.query(ChatSession).filter_by(title=chat_body["message"][:30]).count() == 1 and
+          db.query(ChatMessage).filter_by(session_id=done[0]["session_id"]).count() == 2)
 
 responses = compete(lambda i: c.post('/api/v1/auth/change-password', headers=leader,
     json={'old_password': 'Stu@1234', 'new_password': f'RaceNew@{i}234567'}), workers=2)

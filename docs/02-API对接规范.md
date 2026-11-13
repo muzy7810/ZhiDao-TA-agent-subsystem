@@ -139,6 +139,8 @@ data: {"role_code": "test", "role_name": "测试工程师", "index": 1, "total":
 | POST /taskbooks/import | 本组组长 | multipart file；PDF/DOCX/MD/TXT，最大 10MB，PDF ≤100页、DOCX 解压 ≤30MB、正文 ≤20000字符；仅返回预览文字，确认后复用 POST /taskbooks 保存新版本 |
 | POST /agent/dispatch | 本组学生 | 沿用 ChatIn；返回 roles/mismatch/reason，手动选择前置提醒。会话归属和归档状态均验证 |
 
+当前规划的任务条目含 `revision`。Web 对单项 PATCH/DELETE 发送 `X-Task-Revision`，对批量操作发送与全部 task_ids 一一对应的 `revisions` 对象。服务端锁定课题组后比对；任何一项过期返回 409，整批不写入。调用方应保留输入、重新读取并核对；旧调用方可省略该字段，但不享有这一保护。
+
 审批通过前会复核申请人仍在本组、创建所基于的规划版本未变化、待删除任务仍与申请快照相同。冲突返回 409，状态和所有任务均回滚，组长可驳回后让成员重新申请；跨组 id 返回 404。
 
 SSE 新增 `notice` 事件，形如 `{"roles":["backend","frontend"],"mismatch":false,"reason":"…"}`。自动每轮判断，单领域走单角色（route.source=auto）；跨领域 2–4 个角色复用 consult 分段、调度者汇总及逐段历史。手动选择仍有最终决定权，错配提醒允许保留或使用推荐；FAQ 单角色命中仍直接返回、不调用分类器。没有可用角色时清晰报错，分类失败按上轮启用角色/后端/其他启用角色降级。
@@ -190,3 +192,33 @@ POST /plan/generate新增mode=ai|auto|taskbook，默认ai保持旧契约；网�
 - `GET /progress/{team_id}` 回显 `repo_url`。
 - 模型状态与固定连通探测不在 `/progress` 下：实际接口为 `GET /admin/model`、`POST /admin/model/test`（仅管理员）；2026-10-23集成段中的 `/progress/{team_id}/model` 路径已不存在。
 - 进度评估模型输出兼容：`next_steps` 接受字符串数组或对象数组（对象按字段值拼接），超过6条截断；模型调用失败与返回内容校验失败分别返回不同 warning，均回退规则层并标记 `assessment_mode=rule_fallback`。
+
+## 2026-11-12 受控试运行审计：对话、FAQ、源码与规划契约
+
+- 对话：`meta.session_id` 对新会话可为空；最终以 `done.session_id` 为准。只有收到 `done` 才表示问题与所有回答已提交同一事务。模型超时、错误、空回复、上游缺 `[DONE]` 或生成截断只发 `error`，未完成轮次不写历史；已展示的增量仅为预览。无终态的客户端断线不能判定已提交与否，重试前查会话历史。
+- 自动模式默认单专业角色；多角色会诊只在用户明确选 ≥2 个启用角色时启动，最后汇总。显式单角色不再先跑模型建议；审核过的 FAQ 仍优先返回，命中零模型调用。`POST /agent/dispatch` 仍可用于独立建议，`notice` 不再是对话必发事件。
+- 聊天原文自动生成的 FAQ 候选仅所带组助教可见、组内计频。旧无组归属原文候选不对外查询或发布，数据保留；手建及经明确编辑确认的标准问答仍全局共享。
+- `POST /progress/{id}/repo` 只接受公开 `https://github.com/账号/仓库`，空字符串解绑。刷新复验旧地址；文件、本机、其他站点和重定向不受支持，其他来源请用 ZIP。
+- 规划原文提取除 W1/W2 表格外，支持 Markdown “第1周 / W1”标题及其显式列表。提取项仍是待办和目标；不据勾选文字认定完成。
+
+## 2026-11-13 第二轮用户流程契约
+
+- `POST /agent/chat` 接受可选 `request_key`（UUID v4）。同一学生、同一组使用同一键重试完全相同的 `session_id/message/role_code/consult_roles`，如已提交则只发送 `done`（`{session_id, replayed:true}`），客户端用会话历史恢复显示；不新建会话、不重复保存消息、不再调用模型。键与请求内容冲突返回 409；同进程相同键尚在处理时返回 SSE `error`，稍后用原键恢复；未提交的中断轮次可用原键重新生成。重试历史读取仍经本组会话权限检查。省略键时保留旧客户端契约。页面离开后不在本机保存问题和重试内容，仍可用已保存会话历史。
+- 对话模型只接收本组项目名称、匿名角色技能、任务书/规划存在与对应状态及组内任务状态计数作为背景，任务书和任务正文不主动加入背景；组内状态不作为功能验收证据。
+- `GET /dashboard/teams` 另返回 `open_risk_count`（待处理风险数）及 `high_risk_count`（其中高风险数），受原有角色/组范围限制；这两个字段与静态 `progress_pct` 是独立含义。`GET /risks` 先按风险级别、同级按最新在前。
+- `GET /notifications` 支持正整数 `notification_id` 精确过滤，仍须通过原有列表权限。教师/助教可读授权范围的 `team_no/team_name` 和固定收件记录汇总 `recipients/read_count`（无个人阅读名单）；学生只读自己的收件记录，`current_team` 表示当前组，原组历史仅保留已收正文和来源，不回显该组当前名称，也不提供前往原组的操作。
+
+## 2026-11-13 第三轮独立复验后契约
+
+- `GET /agent/chat/receipts/{request_key}`：只读查询当前学生、当前组已提交回执，返回 `{session_id}`；未提交、同组他人或其他组一律 404，不触发模型调用。正文仍用原会话接口按组读取。浏览器仅在同标签页会话存储中留最近未确认的 UUID，不保存未提交的提问正文。
+- `POST /progress/{team_id}/refresh` 可选 `request_key`（UUID）；按组和发起者复用原快照，即便有更新的快照；同键换 ZIP/Git 返回 409，并发繁忙可用同键重试。`GET /progress/{team_id}?request_key=…` 返回当前账号的 `requested_snapshot` 或 null，与本组最新 `current` 独立。
+- 旧规划的直接编辑、删除、批量及未处理删除申请的通过返回 409；申请仍可驳回、当前规划仍可正常写。用同组旧任务书新建规划返回 409，跨组或不存在的资源仍 404。
+- `assessment_mode=rule_fallback` 的快照可保留原规则值和源码结构依据；新结果不计算工期偏差，`GET /dashboard/teams` 返回 `health=review`、`progress_pct=null`，扫描不会据此新建低进度高风险。测试结构、源码活动是独立线索。同一已处置的测试结构证据不因重复扫描或同一归档重评而重开；新证据仍可出现。旧风险与快照不回写。
+
+## 2026-11-13 RC 登录入口与隔离内测
+
+- `GET /auth/entry-options`：公开只读接口。始终返回管理员统一开通账号的说明和可选 `account_access.request_url`；只有 `APP_ENV=test` 且后端显式设置 `DEMO_LOGIN_ENABLED=true` 时才返回五个固定演示角色。响应不含密码、JWT 或数据库位置。
+- `POST /auth/demo-login`：请求体 `{role_key}`，只接受 `admin|teacher|ta|student_leader|student_member`。后端同时校验演示开关、测试环境、本机回环来源、账号状态/角色及学生组长身份；返回普通 `LoginOut`。任一条件不满足时不开放或拒绝，生产配置中出现演示开关会阻止启动。
+- 演示角色固定映射为 `admin`、`teacher001`、`ta001`、`stu201`（G02 组长）和 `stu202`（G02 组员）；前端只展示角色、用户名和权限建议，不持有测试口令。`serve_rc_demo.py` 在只读复制的数据库副本上统一生成随机口令并关闭首登改密；原库不变。
+- 普通环境不开放匿名注册。登录页的 `entry-options.account_access` 必须解释由课程管理员开通；`ACCOUNT_REQUEST_URL` 仅接受 `https://`、`http://` 或 `mailto:`，用于可选的课程申请入口。
+- 生产环境 `DEMO_LOGIN_ENABLED` 必须为 false；前端不能仅靠隐藏按钮保护演示登录。新的生产配置回归会把 true 视为启动错误。

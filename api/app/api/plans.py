@@ -1,11 +1,13 @@
 """任务书版本、研究规划与看板任务接口。"""
 import datetime
+import hashlib
+import json
 import logging
 import math
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from pydantic import ValidationError
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_student_team, get_teaching_team
@@ -53,7 +55,7 @@ def _taskbook_out(tb: TaskBook) -> dict:
     }
 
 
-def _task_out(t: PlanTask) -> dict:
+def _task_fields(t: PlanTask) -> dict:
     return {
         "id": t.id,
         "milestone": t.milestone,
@@ -64,6 +66,20 @@ def _task_out(t: PlanTask) -> dict:
         "due_date": t.due_date.isoformat() if t.due_date else None,
         "sort_order": t.sort_order,
     }
+
+
+def _task_revision(task: PlanTask) -> str:
+    data = json.dumps(_task_fields(task), ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _task_out(t: PlanTask) -> dict:
+    return {**_task_fields(t), "revision": _task_revision(t)}
+
+
+def _require_task_revision(t: PlanTask, revision: str | None) -> None:
+    if revision is not None and revision != _task_revision(t):
+        raise HTTPException(409, "任务已被其他成员更新。请读取最新内容并核对后再操作。")
 
 
 def _plan_out(plan: ResearchPlan, tasks: list[PlanTask]) -> dict:
@@ -99,7 +115,7 @@ def create_task_book(
     """组长录入/重新录入任务书（新版本纯新增行，旧版本保留）。"""
     team = get_student_team(db, user)
     _leader_only(db, user)
-    db.query(Team).filter(Team.id == team.id).with_for_update().one()
+    _lock_plan_team(db, team.id)
     if body.start_date is not None or body.total_days is not None:
         try:
             schedule = ScheduleIn(start_date=body.start_date, total_days=body.total_days)
@@ -139,7 +155,7 @@ def upload_taskbook(
         raise HTTPException(400, str(exc))
     finally:
         file.file.close()
-    db.query(Team).filter(Team.id == team.id).with_for_update().one()
+    _lock_plan_team(db, team.id)
     last = db.query(func.max(TaskBook.version)).filter(TaskBook.team_id == team.id).scalar() or 0
     tb = TaskBook(team_id=team.id, title=title.strip(), content=text, version=last + 1,
                   source_metadata=metadata)
@@ -235,6 +251,7 @@ async def generate_plan(
     if tb is None or tb.team_id != team.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "任务书不存在")
 
+    _require_latest_taskbook(db, team.id, tb.id)
     rows = (
         db.query(TeamMember, User)
         .join(User, User.id == TeamMember.student_id)
@@ -273,7 +290,9 @@ async def generate_plan(
             logger.warning("规划模型不可用 team=%s", team.id)
             raise HTTPException(502, "AI 服务暂时不可用，请稍后重试；若持续失败请联系助教")
     # 模型请求期间不占用组锁；落库前加锁并重新查询版本，避免并发生成同版本。
-    db.query(Team).filter(Team.id == team.id).with_for_update().one()
+    _lock_plan_team(db, team.id)
+    _require_latest_taskbook(db, team.id, tb.id)
+    db.refresh(team)
 
     last = db.query(func.max(ResearchPlan.version)).filter(ResearchPlan.team_id == team.id).scalar() or 0
     plan = ResearchPlan(
@@ -320,11 +339,32 @@ async def generate_plan(
 # ---------------------------------------------------------------- 看板任务
 
 
-def _team_task_or_404(db: Session, team_id: int, task_id: int) -> PlanTask:
+def _lock_plan_team(db: Session, team_id: int) -> None:
+    # Use the same lock as generation so a plan cannot become historical mid-write.
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite ignores SELECT FOR UPDATE. Reserve its write lock before reading task fields.
+        db.execute(update(Team).where(Team.id == team_id).values(id=Team.id, updated_at=Team.updated_at))
+    else:
+        db.query(Team.id).filter(Team.id == team_id).with_for_update().one()
+
+
+def _require_latest_taskbook(db: Session, team_id: int, book_id: int) -> None:
+    latest_id = (
+        db.query(TaskBook.id).filter_by(team_id=team_id).order_by(TaskBook.version.desc()).limit(1).scalar()
+    )
+    if latest_id != book_id:
+        raise HTTPException(409, "任务书版本已更新，请刷新后使用最新任务书生成规划")
+
+
+def _team_task_or_404(db: Session, team_id: int, task_id: int, *, current_only: bool = True) -> PlanTask:
     task = db.get(PlanTask, task_id)
     plan = db.get(ResearchPlan, task.plan_id) if task else None
     if task is None or plan is None or plan.team_id != team_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "任务不存在")
+    if current_only:
+        current = _current_plan(db, team_id)
+        if current is None or task.plan_id != current.id:
+            raise HTTPException(409, "历史规划只读，请刷新后操作当前规划")
     return task
 
 
@@ -336,6 +376,7 @@ def create_task(
 ):
     """组长直接创建；组员提交申请，审批通过后才创建。"""
     team = get_student_team(db, user)
+    _lock_plan_team(db, team.id)
     plan = _current_plan(db, team.id)
     if not _member(db, user).is_leader:
         from app.api.task_requests import propose
@@ -377,31 +418,38 @@ def create_task(
 def patch_task(
     task_id: int,
     body: PlanTaskPatch,
+    revision: str | None = Header(default=None, alias="X-Task-Revision"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """更新任务字段/状态（全组可用）。"""
     team = get_student_team(db, user)
+    _lock_plan_team(db, team.id)
     task = _team_task_or_404(db, team.id, task_id)
+    _require_task_revision(task, revision)
     fields = body.model_dump(exclude_unset=True)
     for field, value in fields.items():
         if value is None and field not in ("role_tag", "due_date"):
             raise HTTPException(400, "该字段不能清空")
         setattr(task, field, value)
+    db.flush()
+    result = _task_out(task)
     db.commit()
-    db.refresh(task)
-    return _task_out(task)
+    return result
 
 
 @plan_router.delete("/tasks/{task_id}")
 def delete_task(
     task_id: int,
+    revision: str | None = Header(default=None, alias="X-Task-Revision"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """组长直接删除；组员提交申请，审核前保留任务。"""
     team = get_student_team(db, user)
+    _lock_plan_team(db, team.id)
     task = _team_task_or_404(db, team.id, task_id)
+    _require_task_revision(task, revision)
     if not _member(db, user).is_leader:
         from app.api.task_requests import propose, snapshot
         return propose(db, user, team, "delete", {"tasks": [snapshot(task)]})

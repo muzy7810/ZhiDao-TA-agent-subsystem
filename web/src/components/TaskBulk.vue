@@ -121,6 +121,7 @@ async function submit(action, data) {
   try {
     const { data: result } = await workflows.bulk({
       task_ids: props.ids,
+      revisions: Object.fromEntries(props.tasks.filter((t) => props.ids.includes(t.id)).map((t) => [t.id, t.revision])),
       action,
       ...data,
     });
