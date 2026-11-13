@@ -191,7 +191,7 @@ test('five roles carry evidence, approval, risk and reminder through the real ap
     await page.goto('/admin/risks')
     await page.getByRole('button', { name: '扫描风险' }).click()
     const clue = page.locator('.el-card').filter({ hasText: /完整结构扫描未发现测试文件/ })
-      .filter({ has: page.getByRole('heading', { name: /^G01 ·/ }) })
+      .filter({ has: page.getByText('G01', { exact: true }) })
     await expect(clue).toBeVisible()
     await clue.getByRole('button', { name: '发送提醒' }).click()
     const dialog = page.getByRole('dialog', { name: '发送站内提醒' })

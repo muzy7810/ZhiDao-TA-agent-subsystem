@@ -10,7 +10,7 @@
           <div class="hist">
             <el-empty
               v-if="!row.history.length"
-              description="尚未编辑过（当前为种子版本）"
+              description="尚无历史版本"
               :image-size="50"
             />
             <el-timeline v-else style="padding-left: 6px">
@@ -31,7 +31,6 @@
         </template>
       </el-table-column>
       <el-table-column prop="role_name" label="角色" width="120" />
-      <el-table-column prop="role_code" label="角色标识" width="140" />
       <el-table-column
         prop="description"
         label="职责描述"

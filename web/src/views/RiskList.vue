@@ -49,6 +49,7 @@
       <el-card v-for="r in items" :key="r.id" shadow="never" class="card">
         <h3>{{ r.team_name }}</h3>
         <div class="risk-meta">
+          <span>{{ r.team_no }}</span>
           <el-tag :type="r.level === 'high' ? 'danger' : 'warning'">{{ r.level === "high" ? "高优先线索" : "需核实" }}</el-tag>
           <span>{{ labels[r.risk_type] || "项目风险" }} · {{ statuses[r.status] }}</span>
         </div>

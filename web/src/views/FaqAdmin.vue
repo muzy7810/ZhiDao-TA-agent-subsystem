@@ -32,7 +32,7 @@
             </template>
           </el-table-column>
           <template #empty
-            >暂无候选问题（学生提问未命中 FAQ 时自动沉淀）</template
+            >暂无待审核问题</template
           >
         </el-table>
       </el-tab-pane>
