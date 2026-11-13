@@ -30,8 +30,8 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
                       LLM_LOCAL="true", DEEPSEEK_API_KEY="",
                       DEEPSEEK_BASE_URL=f"http://127.0.0.1:{args.port}/__fixture")
 
-    from app.database import SessionLocal, engine  # noqa: E402
     from app.core.security import hash_password  # noqa: E402
+    from app.database import SessionLocal, engine  # noqa: E402
     from app.main import app  # noqa: E402
     from app.models import User  # noqa: E402
     from app.seeds.seed import seed  # noqa: E402
