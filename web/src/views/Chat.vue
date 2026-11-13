@@ -566,6 +566,8 @@ function clearReceipt(key) {
 
 async function recoverReceipt() {
   const key = unconfirmedReceipt.value;
+  const matchesDraft = retryMatches.value && retryTurn.value?.key === key;
+  const draft = input.value;
   if (!key || checkingReceipt.value || sending.value) return;
   checkingReceipt.value = true;
   try {
@@ -574,10 +576,12 @@ async function recoverReceipt() {
     if (!mounted || unconfirmedReceipt.value !== key) return;
     currentSessionId.value = receipt.session_id;
     messages.value = data.map(messageRow);
+    if (matchesDraft && input.value === draft) input.value = "";
     retryTurn.value = null;
     consultPicked.value = [];
     turnError.value = "";
     receiptStatus.value = "已找回保存的回复";
+    refreshSessions();
     clearReceipt(key);
     scrollBottom(true);
   } catch (e) {
@@ -688,7 +692,9 @@ async function send() {
         if (activeTurn !== controller) return;
         messages.value = base;
         input.value = text;
-        turnError.value = msg;
+        turnError.value = msg === "这次提问仍在处理，请稍后恢复或重试。"
+          ? "服务端仍在处理这条问题。请稍后点「查看上一条发送结果」；如果仍未找到，再点「恢复或重试」。"
+          : msg;
         sending.value = false;
         refreshSessions();
       },
