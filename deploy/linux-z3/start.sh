@@ -30,7 +30,11 @@ export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 if [[ ! -x .venv/bin/python ]]; then
   python3 -m venv .venv
 fi
-.venv/bin/python -m pip install --no-index --find-links "$ROOT/wheelhouse" -r api/requirements.txt
+if [[ ! -f .venv/.dependencies-ready ]]; then
+  .venv/bin/python -m pip install --no-index --find-links "$ROOT/wheelhouse" \
+    -r api/requirements.txt uvloop==0.23.0
+  touch .venv/.dependencies-ready
+fi
 
 if [[ ! -f data/zhidao.db ]]; then
   (
@@ -54,7 +58,7 @@ fi
 )
 
 for _ in {1..30}; do
-  if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null; then
+  if curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
     echo "Z3 ready: http://127.0.0.1:$PORT"
     exit 0
   fi
