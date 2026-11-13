@@ -164,6 +164,8 @@ async def refresh_progress(team_id: int, body: RefreshIn | None = None, user: Us
     if source == "git" and not _github_available():
         receipt = find_requested_snapshot(db, team.id, user.id, request_key) if request_key else None
         if receipt:
+            if (receipt.metrics or {}).get("source") != source:
+                raise HTTPException(409, "此请求已用于另一种源码，请重新发起评估")
             return _snapshot_out(receipt)
         raise HTTPException(503, "暂时无法从 GitHub 读取源码，请上传 ZIP。")
     try:
