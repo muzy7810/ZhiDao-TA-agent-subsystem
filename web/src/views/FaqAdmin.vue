@@ -1,8 +1,8 @@
 <template>
   <div class="view view-faqadmin">
     <PageHeader
-      title="FAQ 审核与维护"
-      description="审核候选问题、维护标准答案；确认入库后供学生检索与问答匹配。"
+      title="常见问题审核"
+      description="整理学生常问的问题。发布的答案会出现在学生的常见问题和问答中。"
     />
     <el-tabs v-model="tab">
       <el-tab-pane label="候选审核队列" name="candidates">

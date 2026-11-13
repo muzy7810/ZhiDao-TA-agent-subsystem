@@ -136,7 +136,7 @@ def demo_login(body: DemoLoginIn, request: Request, db: Session = Depends(get_db
     if user is None or user.status != "active" or user.role != spec["role"]:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            "隔离演示账号未准备完成，请重新启动本地演示",
+            "暂时无法使用这个演示账号，请换一个身份或联系管理员",
         )
     if user.role == "student":
         membership = (
@@ -149,7 +149,7 @@ def demo_login(body: DemoLoginIn, request: Request, db: Session = Depends(get_db
         if membership is None or membership.is_leader is not expected_leader:
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "隔离演示学生分组与角色不一致，请重新准备演示数据",
+                "暂时无法进入该项目，请联系课程管理员",
             )
     return _issue_login(
         user,

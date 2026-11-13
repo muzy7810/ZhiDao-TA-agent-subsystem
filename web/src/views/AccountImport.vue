@@ -3,7 +3,7 @@
     <PageHeader
       title="批量导入账号"
       description="批量创建学生、助教、教师及管理员账号；教学编组由教师负责。"
-    />
+    ><template #actions><RouterLink class="el-button" to="/admin/users">返回账号管理</RouterLink></template></PageHeader>
     <el-card shadow="never"
       ><ol class="import-steps">
         <li>下载模板，按文本填写账号、姓名、角色和初始密码。</li>

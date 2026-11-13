@@ -47,10 +47,10 @@
         <el-button v-if="status" @click="showAllStatuses">查看所有处理状态</el-button>
       </el-empty>
       <el-card v-for="r in items" :key="r.id" shadow="never" class="card">
-        <h3>{{ r.team_no }} · {{ r.team_name }}</h3>
+        <h3>{{ r.team_name }}</h3>
         <div class="risk-meta">
           <el-tag :type="r.level === 'high' ? 'danger' : 'warning'">{{ r.level === "high" ? "高优先线索" : "需核实" }}</el-tag>
-          <span>{{ labels[r.risk_type] || r.risk_type }} · {{ statuses[r.status] }}</span>
+          <span>{{ labels[r.risk_type] || "项目风险" }} · {{ statuses[r.status] }}</span>
         </div>
         <p>{{ r.description }}</p>
         <p><strong>建议：</strong>{{ r.suggestion }}</p>

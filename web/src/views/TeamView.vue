@@ -31,7 +31,7 @@
         <div v-if="taskBooks.length && !editingTb" class="book-cover">
           <div class="book-cover-label"><span>当前版本 <strong>v{{ taskBooks[0].version }}</strong></span></div>
           <h2>{{ taskBooks[0].title }}</h2>
-          <p>{{ fmtTime(taskBooks[0].created_at) }} · {{ taskBooks[0].content.length.toLocaleString() }} 字符</p>
+          <p>更新于 {{ fmtTime(taskBooks[0].created_at) }}</p>
           <el-button @click="openTaskBook(taskBooks[0])">阅读完整任务书</el-button>
         </div>
         <el-button

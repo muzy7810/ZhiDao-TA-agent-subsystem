@@ -1,8 +1,8 @@
 <template>
   <div class="view view-personaadmin">
     <PageHeader
-      title="人设与试问"
-      description="维护智能体职责与提示词。保存产生新版本；试问仅用于调试，不保存为学生会话。"
+      title="助教回答设置"
+      description="设置各类助教的职责与回答方式，保存前可以先试问。"
     />
     <el-table :data="personas" v-loading="loading" size="small">
       <el-table-column type="expand">
@@ -71,7 +71,7 @@
     <!-- 编辑对话框 -->
     <el-dialog
       v-model="editVisible"
-      :title="`编辑人设卡 · ${editing?.role_name || ''}（保存后 v${(editing?.version || 0) + 1}）`"
+      :title="`编辑回答设置 · ${editing?.role_name || ''}（保存后 v${(editing?.version || 0) + 1}）`"
       width="min(720px, calc(100vw - 32px))"
     >
       <el-alert v-if="restoring" type="info" :title="`将采用 v${restoring} 的名称、职责和提示词。启停状态沿用当前值；确认保存后生成新版本。`" :closable="false" />
@@ -82,7 +82,7 @@
         <el-form-item label="职责描述">
           <el-input v-model="editForm.description" maxlength="200" />
         </el-form-item>
-        <el-form-item label="系统提示词">
+        <el-form-item label="回答指引">
           <el-input
             v-model="editForm.system_prompt"
             type="textarea"
@@ -113,11 +113,11 @@
     <!-- 试问调试对话框 -->
     <el-dialog
       v-model="testVisible"
-      :title="`试问调试 · ${testing?.role_name || ''}（当前 v${testing?.version || 0}）`"
+      :title="`试问 · ${testing?.role_name || ''}（当前 v${testing?.version || 0}）`"
       width="min(720px, calc(100vw - 32px))"
     >
       <el-form label-width="70px">
-        <el-form-item label="系统提示词">
+        <el-form-item label="回答指引">
           <el-input
             v-model="testForm.system_prompt"
             type="textarea"
@@ -140,7 +140,7 @@
         v-loading="testingnow"
         class="test-answer"
       >
-        <div class="ta-label">回答（仅调试，不落库）：</div>
+        <div class="ta-label">预览回答（不会加入学生会话）</div>
         <div class="ta-body" v-html="render(testAnswer)"></div>
         <div v-if="testUsage" class="ta-usage">
           tokens：{{ testUsage.prompt_tokens ?? "-" }} 入 /
@@ -204,7 +204,7 @@ async function load() {
     const { data } = await listManagePersonas();
     personas.value = data;
   } catch (e) {
-    ElMessage.error(detail(e, "人设卡加载失败"));
+    ElMessage.error(detail(e, "暂时无法读取回答设置"));
   } finally {
     loading.value = false;
   }

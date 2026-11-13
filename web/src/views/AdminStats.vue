@@ -1,19 +1,16 @@
 <template>
   <div class="view view-adminstats">
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <PageHeader
       title="服务与用量"
-      description="检查模型连接、定时任务与平台用量；问答统计不等同于供应商全量账单。"
+      description="查看助教服务、例行检查和近期使用情况。"
     />
     <el-card shadow="never" style="margin: 24px 0"
       ><template #header>模型服务</template>
-      <p>
-        {{ model?.local ? "本地服务" : "远程服务" }} ·
-        {{ model?.model || "状态未加载" }} ·
-        {{ model?.configured ? "已配置" : "未配置" }}
-      </p>
-      <el-button :loading="testing" @click="probe">测试服务连接</el-button>
+      <p><strong>{{ model?.model || "AI 助教" }}</strong> · {{ model == null ? "状态未知" : model.configured ? "可检查连接" : "尚不可用" }}</p>
+      <el-button :loading="testing" @click="probe">检查连接</el-button>
       <p class="scope">
-        测试仅发送固定验证文字。已配置状态不代表连接正常，实际响应以测试结果为准。
+        连接检查不会读取学生会话。
       </p></el-card
     >
 
@@ -21,10 +18,10 @@
       ><template #header>每日快照与风险扫描</template>
       <p>
         {{
-          schedule?.running
+          schedule == null ? "状态未知" : schedule.running
             ? "正在运行"
             : schedule?.enabled
-              ? "已启用，当前进程未运行"
+              ? "已启用，暂未运行"
               : "已关闭"
         }}
         · 北京时间每日 {{ schedule?.hour ?? "—" }}:00
@@ -41,14 +38,17 @@
       </p>
       <details v-if="schedule?.last_run">
         <summary>查看最近执行详情</summary>
-        <pre>{{ JSON.stringify(schedule.last_run.result, null, 2) }}</pre>
+        <dl class="schedule-summary">
+          <div><dt>执行时间</dt><dd>{{ formatTime(schedule.last_run.at) }}</dd></div>
+          <div v-for="[key, label] in scheduleFields" :key="key"><dt>{{ label }}</dt><dd>{{ schedule.last_run.result?.[key] ?? "—" }}</dd></div>
+        </dl>
       </details></el-card
     >
     <el-row :gutter="14">
       <el-col :xs="12" :md="6">
         <el-card shadow="never" class="stat-card">
           <div class="stat-num">{{ stats.llm_total?.calls ?? "-" }}</div>
-          <div class="stat-label">LLM 调用次数（累计）</div>
+          <div class="stat-label">AI 调用（累计）</div>
         </el-card>
       </el-col>
       <el-col :xs="12" :md="6">
@@ -56,7 +56,7 @@
           <div class="stat-num">
             {{ fmtTokens(stats.llm_total?.tokens_total) }}
           </div>
-          <div class="stat-label">Token 消耗（累计）</div>
+          <div class="stat-label">处理量（累计）</div>
         </el-card>
       </el-col>
       <el-col :xs="12" :md="6">
@@ -74,7 +74,7 @@
     </el-row>
 
     <el-card shadow="never" style="margin-top: 14px">
-      <template #header>LLM 用量按日（近 14 天，不含 FAQ 直答）</template>
+      <template #header>近 14 天的 AI 用量</template>
       <el-table :data="stats.llm_daily || []" size="small" v-loading="loading">
         <el-table-column prop="date" label="日期" width="120" />
         <el-table-column label="调用量" min-width="260">
@@ -88,7 +88,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="Token（入 / 出）" min-width="240">
+        <el-table-column label="处理量（输入 / 输出）" min-width="240">
           <template #default="{ row }">
             <div class="bar-wrap">
               <div
@@ -107,7 +107,7 @@
       </el-table>
       <el-empty
         v-if="!loading && !(stats.llm_daily || []).length"
-        description="暂无 LLM 调用记录"
+        description="暂无 AI 调用记录"
         :image-size="60"
       />
     </el-card>
@@ -131,15 +131,15 @@
       </el-col>
       <el-col :xs="24" :md="14">
         <el-card shadow="never">
-          <template #header>存储概况（行数）</template>
+          <template #header>平台活动记录</template>
           <div class="storage-grid">
             <div
-              v-for="s in stats.storage || []"
+              v-for="s in activityRows"
               :key="s.table"
               class="storage-item"
             >
               <span class="storage-rows">{{ s.rows }}</span>
-              <span class="storage-table">{{ s.table }}</span>
+              <span class="storage-table">{{ activityLabels[s.table] }}</span>
             </div>
           </div>
         </el-card>
@@ -162,7 +162,8 @@ const stats = ref({}),
 async function probe() {
   testing.value = true;
   try {
-    ElMessage.success((await http.post("/admin/model/test")).data.detail);
+    await http.post("/admin/model/test");
+    ElMessage.success("AI 助教已成功响应。");
   } catch (e) {
     ElMessage.error(detail(e, "连接测试失败"));
   } finally {
@@ -177,6 +178,9 @@ const ROLE_LABEL = {
   teacher: "教师",
   admin: "管理员",
 };
+const scheduleFields = [["created", "生成评估"], ["risk_created", "新增风险"], ["skipped", "已跳过"], ["failed", "失败"]];
+const activityLabels = { team: "课题组", chat_session: "问答会话", task_book: "任务书版本", plan_task: "规划任务", progress_snapshot: "进度评估", source_archive: "源码提交", common_question: "常见问题", risk_record: "风险线索", notification: "项目提醒", operation_log: "操作记录" };
+const activityRows = computed(() => (stats.value.storage || []).filter((row) => Object.hasOwn(activityLabels, row.table)));
 const roleLabel = (r) => ROLE_LABEL[r] || r;
 
 const maxCalls = computed(() =>
@@ -195,6 +199,7 @@ const fmtTokens = (n) =>
 const storageRow = (t) =>
   (stats.value.storage || []).find((s) => s.table === t)?.rows ?? "-";
 
+const loadError = ref("");
 onMounted(async () => {
   loading.value = true;
   try {
@@ -203,9 +208,15 @@ onMounted(async () => {
     model.value = (await http.get("/admin/model")).data;
     schedule.value = (await http.get("/admin/scheduler")).data;
   } catch (e) {
-    ElMessage.error(detail(e, "统计数据加载失败"));
+    loadError.value = detail(e, "部分服务或用量信息暂时无法读取。请稍后刷新页面。");
   } finally {
     loading.value = false;
   }
 });
 </script>
+
+<style scoped>
+.schedule-summary { display: flex; gap: 12px 24px; flex-wrap: wrap; }
+.schedule-summary dd { margin: 0; font-weight: 600; }
+.schedule-summary dt { color: var(--ui-secondary); }
+</style>

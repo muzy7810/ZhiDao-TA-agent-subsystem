@@ -92,7 +92,7 @@
         <template #header>
           <div class="section-title">
             <h2 ref="sourceHeading" tabindex="-1">提交源码</h2>
-            <el-tag effect="plain">{{ team.team_no }} · {{ team.name }}</el-tag>
+            <el-tag effect="plain">{{ team.name }}</el-tag>
           </div>
         </template>
         <div class="method-intro">
@@ -124,7 +124,10 @@
           <span>{{ data.archive.source_files }} 个源码文件</span>
         </div>
 
-        <div class="git-method">
+        <p v-if="data.github_available === false" class="caption">
+          暂时无法从 GitHub 读取源码。请上传 ZIP；已有的 GitHub 评估仍可在历史中查看。
+        </p>
+        <div v-else class="git-method">
           <el-button
             :aria-expanded="gitOpen"
             aria-controls="source-git"
@@ -132,7 +135,7 @@
           >{{ gitOpen ? "收起 GitHub 选项" : "使用公开 GitHub 仓库" }}</el-button>
           <el-tag v-if="data.repo_url" effect="plain">已绑定公开仓库</el-tag>
         </div>
-        <section id="source-git" v-show="gitOpen" class="git-panel" aria-label="公开 GitHub 仓库">
+        <section v-if="data.github_available !== false" id="source-git" v-show="gitOpen" class="git-panel" aria-label="公开 GitHub 仓库">
           <p>只有已公开的仓库可直接读取。私有仓库请上传 ZIP，不必把仓库改成公开。</p>
           <label class="field-label" for="source-repo">公开 GitHub 仓库地址</label>
           <div class="source-actions repo-actions">

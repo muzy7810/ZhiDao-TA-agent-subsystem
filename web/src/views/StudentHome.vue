@@ -1,6 +1,6 @@
 <template>
   <section class="view student-home">
-    <PageHeader title="项目首页" description="查看本组现在要做什么。" />
+    <PageHeader title="项目首页" description="查看项目进展和本组下一步。" />
     <p v-if="loading" class="home-card" role="status">正在读取本组项目…</p>
     <div v-else-if="error" class="home-card">
       <el-alert type="error" :title="error" :closable="false" show-icon />
@@ -14,13 +14,14 @@
     </section>
     <template v-else>
       <section class="home-card next-step">
-        <p class="eyebrow">{{ team.team_no }} · {{ team.name }} · {{ team.is_leader ? "组长" : "组员" }}</p>
+        <span class="next-label">下一步</span>
+        <p class="eyebrow">{{ team.name }} · {{ team.is_leader ? "组长" : "组员" }}</p>
         <h2>{{ next[0] }}</h2>
         <p>{{ next[1] }}</p>
         <RouterLink :to="next[2]" class="el-button el-button--primary">{{ next[3] }}</RouterLink>
       </section>
       <section class="home-card">
-        <h2>本组项目</h2>
+        <h2>项目进度一览</h2>
         <ol class="stages">
           <li><RouterLink to="/team">1. 任务书</RouterLink><span>{{ book ? "当前 v" + book.version : "待录入" }}</span></li>
           <li><RouterLink to="/plan">2. 规划与任务</RouterLink><span>{{ plan ? (outdated ? "依据待核对" : done + "/" + plan.tasks.length + " 项已完成") : "待生成" }}</span></li>
@@ -102,7 +103,8 @@ onMounted(load);
 <style scoped>
 .student-home { display: grid; gap: 16px; align-content: start; }
 .home-card { border: 1px solid var(--ui-border); border-radius: 12px; background: var(--ui-surface, white); padding: clamp(16px, 3vw, 28px); }
-.next-step { border-left: 4px solid var(--ui-primary); }
+.next-step { border-color: var(--ui-primary-border); background: var(--ui-primary-soft); }
+.next-label { display: inline-block; margin-bottom: 10px; color: var(--ui-primary); font-size: 12px; font-weight: 700; }
 .home-card h2 { margin: 0 0 10px; overflow-wrap: anywhere; }
 .home-card p { margin: 0 0 16px; line-height: 1.65; overflow-wrap: anywhere; }
 .home-card .eyebrow { color: var(--ui-secondary); font-size: 13px; margin-bottom: 8px; }

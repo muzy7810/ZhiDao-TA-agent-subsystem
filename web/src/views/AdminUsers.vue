@@ -3,7 +3,7 @@
     <PageHeader
       title="账号管理"
       description="创建和维护平台账号；停用保留历史，新建或重置后首次登录需改密。"
-    />
+    ><template #actions><RouterLink class="el-button" to="/admin/users/import">从表格导入账号</RouterLink></template></PageHeader>
 
     <div class="toolbar">
       <el-input
@@ -29,7 +29,6 @@
       </el-select>
       <el-button @click="search">查询</el-button>
       <el-button type="primary" @click="edit()">创建账号</el-button>
-      <RouterLink class="el-button" to="/admin/users/import">从表格导入账号</RouterLink>
     </div>
     <el-table class="account-table" :data="items">
       <el-table-column prop="username" label="账号" min-width="130" />

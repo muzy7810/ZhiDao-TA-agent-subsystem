@@ -103,7 +103,7 @@
         <div class="finder-heading">
           <div>
             <h2>{{ historical ? '历史任务' : '本组任务' }}</h2>
-            <p aria-live="polite">{{ matchedCount }} / {{ current.tasks.length }} 项 · {{ doneCount }} 项标记完成</p>
+            <p aria-live="polite">显示 {{ matchedCount }} / {{ current.tasks.length }} 项任务 · {{ doneCount }} 项已标记完成</p>
           </div>
           <el-button v-if="!historical" @click="openAdd(milestoneFilter || milestones[0])">
             {{ isLeader ? '新增任务' : '申请新增任务' }}

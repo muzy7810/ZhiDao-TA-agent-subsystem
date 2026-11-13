@@ -1,8 +1,8 @@
 <template>
   <section v-loading="loading" class="view view-teaching-detail">
     <PageHeader
-      :title="data ? data.team_no + ' · ' + data.name : '课题组详情'"
-      description="查看该组任务书、规划与快照；项目基线和任务由学生维护。"
+      :title="data ? data.name : '课题组详情'"
+      :description="data ? data.team_no + ' · 查看项目评估、研究规划和任务书' : '查看项目评估、研究规划和任务书'"
       ><template #actions
         ><RouterLink class="el-button" :to="route.query.from === 'risks' ? riskLink : homeFor(auth.user?.role)"
           >{{ route.query.from === "risks" ? "返回该组风险" : "返回课题组列表" }}</RouterLink

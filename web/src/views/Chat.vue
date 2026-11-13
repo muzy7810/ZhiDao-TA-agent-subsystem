@@ -24,7 +24,7 @@
           >
         </div>
         <div class="team-name" v-if="team">
-          {{ team.team_no }} · {{ team.name }}
+          {{ team.name }}
         </div>
       </div>
 
@@ -108,7 +108,7 @@
           <p>
             {{
               team
-                ? team.team_no + " · " + team.name
+                ? team.name
                 : "讨论项目中的问题，找出下一步行动"
             }}
           </p>
@@ -138,7 +138,7 @@
           :aria-expanded="rolesExpanded"
           aria-controls="role-choices"
           @click="rolesExpanded = !rolesExpanded"
-          >{{ rolesExpanded ? "收起角色" : "高级设置" }}</el-button
+          >{{ rolesExpanded ? "收起角色" : "选择角色" }}</el-button
         >
       </div>
       <div v-if="rolesExpanded" id="role-choices" class="persona-bar">
@@ -233,7 +233,7 @@
               class="content"
               v-html="render(m.content)"
             ></div>
-            <div v-else-if="m.streaming" class="typing">思考中…</div>
+            <div v-else-if="m.streaming" class="typing" role="status">AI 助教正在准备回答…</div>
             <div v-if="m.error" class="err">{{ m.error }}</div>
           </div>
         </div>
@@ -262,7 +262,7 @@
             {{ p.role_name }}
           </el-tag>
           <span class="consult-hint"
-            >已选 {{ consultPicked.length }}/4，多个角色时调度者会汇总</span
+            >已选 {{ consultPicked.length }}/4，多个角色的建议会自动汇总</span
           >
         </div>
         <el-input
@@ -693,7 +693,7 @@ async function send() {
         messages.value = base;
         input.value = text;
         turnError.value = msg === "这次提问仍在处理，请稍后恢复或重试。"
-          ? "服务端仍在处理这条问题。请稍后点「查看上一条发送结果」；如果仍未找到，再点「恢复或重试」。"
+          ? "智导还在处理这条问题。请稍后点「查看上一条发送结果」；如果仍未找到，再点「恢复或重试」。"
           : msg;
         sending.value = false;
         refreshSessions();

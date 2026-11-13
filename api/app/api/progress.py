@@ -1,6 +1,7 @@
 """进度感知：本地源码ZIP、工期基线、模型状态及不可变证据快照。"""
 import asyncio
 import hashlib
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,10 @@ def _member_team(db, user, team_id):
     return team
 
 
+def _github_available():
+    return shutil.which("git") is not None
+
+
 def _leader(db, user, team):
     member = db.query(TeamMember).filter(TeamMember.team_id == team.id, TeamMember.student_id == user.id).first()
     if not member or not member.is_leader:
@@ -72,6 +77,8 @@ def bind_repo(team_id: int, body: RepoIn, user: User = Depends(get_current_user)
     team = _member_team(db, user, team_id)
     url = (body.repo_url or "").strip()
     if url:
+        if not _github_available():
+            raise HTTPException(503, "暂时无法从 GitHub 读取源码，请上传 ZIP。")
         try:
             url = validate_repo_url(url)
         except ValueError as exc:
@@ -154,6 +161,11 @@ async def refresh_progress(team_id: int, body: RefreshIn | None = None, user: Us
     team = _member_team(db, user, team_id)
     source = body.source if body else "zip"
     request_key = str(body.request_key) if body and body.request_key else None
+    if source == "git" and not _github_available():
+        receipt = find_requested_snapshot(db, team.id, user.id, request_key) if request_key else None
+        if receipt:
+            return _snapshot_out(receipt)
+        raise HTTPException(503, "暂时无法从 GitHub 读取源码，请上传 ZIP。")
     try:
         snapshot = await anyio.to_thread.run_sync(
             lambda: asyncio.run(analyze_and_snapshot(db, team, source=source, chat=chat_once,
@@ -182,5 +194,6 @@ def get_progress(team_id: int, limit: int = 30, request_key: uuid.UUID | None = 
             "requested_snapshot": _snapshot_out(receipt) if receipt else None,
             "history": [_snapshot_out(s) for s in history], "archive": archive_out(archive) if archive else None,
             "repo_url": team.repo_url,
+            "github_available": _github_available(),
             "schedule": schedule_status(team.project_start_date, team.project_total_days, datetime.now(timezone.utc)),
             "is_leader": bool(member and member.is_leader)}

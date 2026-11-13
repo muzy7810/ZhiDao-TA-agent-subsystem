@@ -41,11 +41,13 @@
         </div>
       </div>
 
+      <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
+      <el-button v-if="loadError" @click="load">重新读取</el-button>
       <el-empty
-        v-if="!items.length && !loading"
-        description="暂无匹配的常见问题"
+        v-if="!items.length && !loading && !loadError"
+        :description="keyword || activeTag ? '没有找到匹配的问题，试试更短的关键词。' : '暂无已发布的常见问题。你可以直接向智导提问。'"
         :image-size="70"
-      />
+      ><RouterLink v-if="!keyword && !activeTag" to="/chat">打开智导问答</RouterLink></el-empty>
       <el-card v-for="f in items" :key="f.id" class="faq-card" shadow="never">
         <div class="q">
           <el-tag size="small" type="warning">问</el-tag>
@@ -68,11 +70,11 @@
 <script setup>
 import MarkdownIt from "markdown-it";
 import { onMounted, ref } from "vue";
-import { ElMessage } from "element-plus";
 import { detail } from "../api";
 import { searchFaq } from "../api/faq";
 
 const loading = ref(false);
+const loadError = ref("");
 const keyword = ref("");
 const activeTag = ref("");
 const items = ref([]);
@@ -85,6 +87,7 @@ const render = (text) => md.render(text || "");
 async function load() {
   const sequence = ++searchSequence;
   loading.value = true;
+  loadError.value = "";
   try {
     const params = {};
     if (keyword.value.trim()) params.keyword = keyword.value.trim();
@@ -97,7 +100,7 @@ async function load() {
     if (!keyword.value.trim() && !activeTag.value) tagCloud.value = [...tags];
   } catch (e) {
     if (sequence === searchSequence)
-      ElMessage.error(detail(e, "常见问题加载失败，请重试"));
+      loadError.value = detail(e, "常见问题暂时无法读取，请重试。");
   } finally {
     if (sequence === searchSequence) loading.value = false;
   }

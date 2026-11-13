@@ -36,24 +36,10 @@
         </div>
       </section>
       <el-card class="login-card">
-        <span class="login-eyebrow">{{ demoEnabled ? "隔离内测体验" : "欢迎使用智导" }}</span>
-        <h2 class="title">{{ demoEnabled ? "选择一个角色进入" : "登录工作台" }}</h2>
-        <p class="subtitle">
-          {{
-            demoEnabled
-              ? "无需测试密码。此入口由后端确认当前是本机隔离副本，修改不会影响原演示库。"
-              : "使用管理员开通的学号或工号登录，进入对应角色的工作区。"
-          }}
-        </p>
-
-        <section v-if="demoEnabled" class="demo-entry" aria-labelledby="demo-entry-title">
-          <div class="demo-entry-head">
-            <div>
-              <strong id="demo-entry-title">进入内测体验</strong>
-              <p>五个角色使用互不暴露口令的一键登录。</p>
-            </div>
-            <span class="demo-badge">已校验隔离模式</span>
-          </div>
+        <span class="login-eyebrow">欢迎使用智导</span>
+        <h2 class="title">{{ demoEnabled ? "选择身份，进入工作台" : "登录工作台" }}</h2>
+        <p class="subtitle">{{ demoEnabled ? "使用下方的演示账号体验对应工作台。" : "使用课程管理员开通的账号登录。" }}</p>
+        <section v-if="demoEnabled" class="demo-entry" aria-label="演示账号" :aria-busy="!!demoLoading">
           <el-alert
             v-if="demoError"
             class="login-error"
@@ -69,21 +55,14 @@
               type="button"
               class="demo-role"
               :data-demo-role="role.key"
-              :aria-label="`以${role.label}身份进入内测`"
-              :disabled="!!demoLoading"
+              :aria-label="`以${role.label}身份进入工作台`"
+              :disabled="!!demoLoading || loading"
               @click="onDemoLogin(role)"
             >
-              <span class="demo-role-head">
-                <strong>{{ role.label }}</strong>
-                <code>{{ role.username }}</code>
-              </span>
-              <span>{{ role.write_scope }}</span>
-              <small>{{ demoLoading === role.key ? "正在进入…" : role.recommendation }}</small>
+              <span class="demo-role-head"><strong>{{ role.label }}</strong><span aria-hidden="true">↗</span></span>
+              <span>{{ demoLoading === role.key ? "正在进入工作台…" : roleSummary[role.key] }}</span>
             </button>
           </div>
-          <p class="demo-note">
-            内测账号可写，但全部操作只落在本机临时副本；正式环境不会显示或接受此入口。
-          </p>
         </section>
 
         <el-divider v-if="demoEnabled">或使用已开通的账号</el-divider>
@@ -119,6 +98,7 @@
             size="large"
             style="width: 100%"
             :loading="loading"
+            :disabled="!!demoLoading"
             native-type="submit"
           >
             登 录
@@ -132,7 +112,7 @@
         </div>
       </el-card>
     </main>
-    <footer class="login-footer">智导 · 多智能体智能助教子系统</footer>
+    <footer class="login-footer">智导 · 高校 AI 项目教学工作台</footer>
 
     <el-dialog
       v-model="showAccountHelp"
@@ -143,7 +123,7 @@
         <h3>{{ accountAccess.title }}</h3>
         <p>{{ accountAccess.summary }}</p>
         <ol>
-          <li>通过课程群或课堂联系任课教师、课程管理员；内测用户也可直接使用本页的角色入口。</li>
+          <li>通过课程群或课堂联系任课教师或课程管理员。</li>
           <li>提供学号或工号、姓名、班级和课程信息，说明需要学生、助教或教师身份。</li>
           <li>管理员确认后创建账号。初始密码应通过单独、可信的渠道交给本人。</li>
           <li>首次登录必须设置自己的新密码；忘记密码时联系管理员重置，不要共用账号。</li>
@@ -259,6 +239,13 @@ const entryOptions = ref({
 });
 
 const demoEnabled = computed(() => entryOptions.value.demo_login_enabled);
+const roleSummary = {
+  admin: "管理账号和平台服务",
+  teacher: "查看全班项目与风险",
+  ta: "跟进课题组和答疑",
+  student_leader: "维护任务书与规划",
+  student_member: "查看任务与项目进展",
+};
 const demoRoles = computed(() => entryOptions.value.demo_roles || []);
 const accountAccess = computed(() => entryOptions.value.account_access);
 
@@ -308,10 +295,10 @@ async function onDemoLogin(role) {
   demoLoading.value = role.key;
   try {
     await auth.demoLogin(role.key);
-    ElMessage.success(`已以${role.label}身份进入隔离内测`);
+    ElMessage.success(`已以${role.label}身份进入工作台`);
     router.push(homeFor(auth.user.role));
   } catch (e) {
-    demoError.value = detail(e, "暂时无法进入隔离内测，请重新启动本地演示。");
+    demoError.value = e?.response?.status === 429 ? "操作太频繁，请稍后再试。" : "暂时无法进入工作台。请重试，或使用课程账号登录。";
   } finally {
     demoLoading.value = "";
   }
@@ -380,10 +367,10 @@ async function onChangePassword() {
   flex: 1;
   align-self: center;
   display: grid;
-  grid-template-columns: 1fr 420px;
-  gap: 96px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 450px);
+  gap: clamp(32px, 7vw, 100px);
   align-items: center;
-  padding: 56px 0;
+  padding: 32px 0;
 }
 .login-intro h1 {
   font-size: 42px;
@@ -445,104 +432,17 @@ async function onChangePassword() {
   color: var(--ui-secondary);
   margin: 0 0 20px;
 }
-.demo-entry {
-  padding: 16px;
-  margin-bottom: 18px;
-  border: 1px solid color-mix(in srgb, var(--ui-primary) 28%, var(--ui-border));
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--ui-primary) 5%, var(--ui-bg));
-}
-.demo-entry-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.demo-entry-head strong {
-  font-size: 16px;
-  color: var(--ui-text);
-}
-.demo-entry-head p {
-  margin: 4px 0 0;
-  color: var(--ui-secondary);
-  font-size: 12px;
-}
-.demo-badge {
-  flex: none;
-  padding: 4px 8px;
-  border-radius: 999px;
-  color: var(--ui-primary);
-  background: color-mix(in srgb, var(--ui-primary) 12%, transparent);
-  font-size: 11px;
-  font-weight: 600;
-}
-.demo-roles {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
+.demo-entry { margin-bottom: 20px; }
+.demo-roles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .demo-role {
-  min-height: 96px;
-  padding: 11px;
-  border: 1px solid var(--ui-border);
-  border-radius: 10px;
-  background: var(--ui-bg);
-  color: var(--ui-text);
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font: inherit;
-  transition:
-    border-color 0.18s ease,
-    transform 0.18s ease;
+  min-width: 0; min-height: 66px; padding: 9px 11px; border: 1px solid var(--ui-border);
+  border-radius: 10px; background: var(--ui-primary-soft); color: var(--ui-secondary);
+  text-align: left; display: grid; align-content: center; gap: 3px; font-size: 12px;
 }
-.demo-role:last-child {
-  grid-column: 1 / -1;
-}
-.demo-role:hover,
-.demo-role:focus-visible {
-  border-color: var(--ui-primary);
-  transform: translateY(-1px);
-  outline: none;
-}
-.demo-role:disabled {
-  cursor: wait;
-  opacity: 0.68;
-  transform: none;
-}
-.demo-role-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-}
-.demo-role-head strong {
-  font-size: 13px;
-}
-.demo-role-head code {
-  color: var(--ui-primary);
-  font-size: 11px;
-  background: transparent;
-}
-.demo-role > span:not(.demo-role-head),
-.demo-role small {
-  color: var(--ui-secondary);
-  font-size: 11px;
-  line-height: 1.5;
-}
-.demo-role small {
-  margin-top: auto;
-  color: var(--ui-muted);
-}
-.demo-note {
-  margin: 10px 0 0;
-  color: var(--ui-muted);
-  font-size: 11px;
-  line-height: 1.6;
-}
+.demo-role:last-child { grid-column: 1 / -1; }
+.demo-role:hover, .demo-role:focus-visible { border-color: var(--ui-primary); }
+.demo-role:disabled { cursor: wait; opacity: .75; }
+.demo-role-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: var(--ui-primary); font-size: 14px; }
 .login-error {
   margin-bottom: 14px;
   text-align: left;
@@ -639,8 +539,12 @@ async function onChangePassword() {
     max-width: 440px;
   }
   .login-intro {
-    display: none;
+    display: block;
+    margin-bottom: 22px;
   }
+  .login-intro h1 { margin: 8px 0; font-size: 26px; }
+  .login-intro h1 br, .login-features { display: none; }
+  .login-intro > p { margin: 0; font-size: 13px; }
   .login-card {
     padding: 4px;
   }
@@ -652,14 +556,6 @@ async function onChangePassword() {
   }
   .login-card :deep(.el-card__body) {
     padding: 20px;
-  }
-  .demo-roles {
-    grid-template-columns: 1fr;
-  }
-  .demo-role,
-  .demo-role:last-child {
-    grid-column: auto;
-    min-height: 86px;
   }
   .login-footer {
     font-size: 11px;

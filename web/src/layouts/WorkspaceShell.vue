@@ -54,7 +54,7 @@
         </div>
         <div class="topbar-actions">
           <span class="scope-chip">{{
-            role === "student" ? team?.team_no || "本组工作区" : auth.roleLabel
+            role === "student" ? team?.name || "本组工作区" : auth.roleLabel
           }}</span
           ><el-button text @click="logout">退出登录</el-button>
         </div>

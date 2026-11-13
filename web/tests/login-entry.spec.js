@@ -22,7 +22,7 @@ test('five isolated roles enter the correct workspace without a password', async
     try {
       const page = await context.newPage()
       await page.goto('/login')
-      await expect(page.getByText('进入内测体验', { exact: true })).toBeVisible()
+      await expect(page.getByRole('region', { name: '演示账号' })).toBeVisible()
       await page.locator(`[data-demo-role="${roleKey}"]`).click()
       await expect(page).toHaveURL(expected.path)
       await expect(page.getByRole('heading', { name: expected.heading }).first()).toBeVisible()
@@ -36,7 +36,7 @@ test('five isolated roles enter the correct workspace without a password', async
 test('account help explains managed registration and mobile entry stays clear', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/login')
-  await expect(page.getByText('进入内测体验', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: '演示账号' })).toBeVisible()
   await page.getByRole('button', { name: '如何获得账号？' }).click()
   const dialog = page.getByRole('dialog', { name: '如何获得智导账号？' })
   await expect(dialog).toBeVisible()

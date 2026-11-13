@@ -2,7 +2,7 @@
   <section v-loading="loading" class="view view-dashboard">
     <PageHeader
       :title="isTa ? '所带组跟进' : '全局进度'"
-      description="先处理已有的风险线索，再核对缺失或不匹配的项目资料。"
+      :description="isTa ? '查看所带小组，优先跟进风险和待审核的问题。' : '了解全班项目进展，发现需要核对或跟进的小组。'"
     >
       <template #actions>
         <RouterLink v-if="!isTa" class="el-button" to="/admin/manage">管理班级编组</RouterLink>
@@ -23,12 +23,12 @@
       </article>
       <article>
         <strong>{{ uncollected.length }} 组</strong>
-        <span>尚无进度快照</span>
-        <button class="queue-link" type="button" @click="focusFilter('none')">查看未采集小组 →</button>
+        <span>尚无评估记录</span>
+        <button class="queue-link" type="button" @click="focusFilter('none')">查看暂无评估的小组 →</button>
       </article>
       <article v-if="isTa">
         <strong>{{ stats.candidate_pending ?? "—" }} 条</strong>
-        <span>FAQ 候选待审</span>
+        <span>常见问题待审</span>
         <RouterLink to="/admin/faq-admin">审核常见问题 →</RouterLink>
       </article>
     </div>

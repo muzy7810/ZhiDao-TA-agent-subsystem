@@ -12,7 +12,7 @@
     /><el-button v-if="error" @click="load">重新加载</el-button>
     <el-card shadow="never"
       ><template #header
-        >共性问题 TOP10 · 已入库 {{ stats.total || 0 }} 条</template
+        >使用最多的 10 个问题 · 已发布 {{ stats.total ?? "—" }} 条</template
       >
       <el-table :data="stats.top || []"
         ><el-table-column
@@ -25,7 +25,7 @@
           min-width="250"
         /><el-table-column
           prop="frequency"
-          label="累计命中"
+          label="使用次数"
           width="110"
         /><el-table-column label="标签" min-width="160"
           ><template #default="{ row }"
@@ -46,7 +46,7 @@
         :image-size="60"
       />
       <p class="intro">
-        标签数按题目计，命中频次按题库使用记录计；不等同于学生人数或学习效果。
+        使用次数包含重复查询，不代表提问人数。
       </p></el-card
     >
   </section>

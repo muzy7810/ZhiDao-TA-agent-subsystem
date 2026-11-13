@@ -56,7 +56,7 @@ test('five roles carry evidence, approval, risk and reminder through the real ap
     await page.reload()
     await expect(page.getByText('browser88', { exact: true })).toBeVisible()
     await page.goto('/admin/logs')
-    await expect(page.getByRole('heading', { name: /日志|审计/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '操作记录' })).toBeVisible()
     await page.goto('/admin/stats')
     await expect(page.getByRole('heading', { name: '服务与用量' })).toBeVisible()
     await fits(page)

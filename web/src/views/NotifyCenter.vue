@@ -30,7 +30,7 @@
         </div>
         <p class="guide">
           {{ n.sender_name || "教学人员" }} · {{ formatTime(n.created_at) }}
-          · {{ n.team_name ? n.team_no + " · " + n.team_name : "原课题组" }}
+          · {{ n.team_name || "原课题组" }}
         </p>
         <p class="content">{{ n.content }}</p>
         <p v-if="!student" class="delivery">

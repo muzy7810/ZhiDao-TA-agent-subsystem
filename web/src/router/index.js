@@ -44,7 +44,8 @@ const routes = [
   { path: '/team', component: () => import('../views/TeamView.vue'), meta: { roles: ['student'] } },
   { path: '/plan', component: () => import('../views/PlanView.vue'), meta: { roles: ['student'] } },
   { path: '/progress', component: () => import('../views/Progress.vue'), meta: { roles: ['student'] } },
-  { path: '/:pathMatch(.*)*', redirect: () => homeFor(currentUser()?.role) },
+  { path: '/:pathMatch(.*)*', component: () => import('../views/RouteNotice.vue'), props: { missing: true } },
+  { path: '/access-denied', component: () => import('../views/RouteNotice.vue') },
   { path: '/faq', component: () => import('../views/FaqView.vue'), meta: { roles: ['student'] } },
 ]
 
@@ -57,7 +58,7 @@ router.beforeEach((to) => {
   if (token && localStorage.getItem('mustChangePassword') === '1' && to.path !== '/login') return '/login'
   if (to.path === '/login' && localStorage.getItem('mustChangePassword') === '1') return true
   if (to.path === '/login' && token) return homeFor(role)
-  if (to.meta.roles && (!role || !to.meta.roles.includes(role))) return homeFor(role)
+  if (to.meta.roles && (!role || !to.meta.roles.includes(role))) return '/access-denied'
 })
 
 export default router
