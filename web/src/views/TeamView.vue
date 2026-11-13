@@ -46,13 +46,12 @@
             粘贴正文或导入 PDF / DOCX / Markdown / TXT，预览校正后确认保存。最大
             10 MB、20000 字符；扫描件需先识别文字，原文件不保留。
           </p>
-          <el-steps
-            :active="tbTitle && tbContent ? 1 : 0"
-            simple
-            class="import-progress"
-            ><el-step title="导入 / 编辑正文" /><el-step
-              title="预览核对" /><el-step title="确认保存" /></el-steps
-          ><input
+          <ol class="book-steps" aria-label="录入步骤">
+            <li><span>1</span> 上传文件或粘贴正文</li>
+            <li><span>2</span> 核对并修改内容</li>
+            <li><span>3</span> 保存任务书</li>
+          </ol>
+          <input
             type="file"
             accept=".pdf,.docx,.md,.txt"
             aria-label="导入任务书文件"
@@ -397,3 +396,29 @@ function openTaskBook(tb) {
   tbDlgVisible.value = true;
 }
 </script>
+
+<style scoped>
+.book-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  list-style: none;
+  margin: 12px 0 16px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--ui-bg);
+  color: var(--ui-secondary);
+}
+.book-steps li { display: flex; align-items: center; gap: 8px; }
+.book-steps li span {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ui-primary-soft);
+  color: var(--ui-primary);
+  font-weight: 700;
+}
+@media (max-width: 540px) { .book-steps { display: grid; } }
+</style>
