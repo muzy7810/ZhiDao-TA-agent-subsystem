@@ -49,7 +49,7 @@ const next = computed(() => {
   const leader = team.value?.is_leader;
   if (leader && pending.value) return ["有 " + pending.value + " 项任务变更待审批", "先核对申请内容，通过后才会更新本组任务。", { path: "/plan", hash: "#task-requests" }, "查看待审批申请"];
   if (!book.value) return leader
-    ? ["先录入任务书", "任务书记录本组要交付什么。录入后可以直接生成规划。", "/team", "去录入任务书"]
+    ? ["先录入任务书", "任务书记录本组要交付什么。录入后可以直接生成规划。", { path: "/team", query: { action: "write" } }, "去录入任务书"]
     : ["等待组长录入任务书", "任务书和规划将与全组共享。如需确认，请联系组长。", "/team", "查看课题组"];
   if (!plan.value) return leader
     ? ["用任务书生成规划", "把本组目标拆成阶段与任务，生成后请先核对。", "/plan", "去生成规划"]

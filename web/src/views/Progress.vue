@@ -43,6 +43,8 @@
         />
         <SnapshotView :snapshot="current">
           <template v-if="isLatest" #actions>
+            <RouterLink v-if="m.evidence_alignment === 'mismatch' || m.assessment_mode === 'rule_fallback'"
+              class="el-button" :to="{ path: '/chat', query: { topic: 'review-evidence' } }">问问怎样核对证据</RouterLink>
             <el-button v-if="m.evidence_alignment === 'mismatch'" @click="focusSource">
               核对并更新源码
             </el-button>
@@ -174,6 +176,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref } from "vue";
+import { useAuthStore } from "../stores/auth";
 import { ElMessageBox } from "element-plus";
 import { api, detail } from "../api";
 import { bindRepo, getProgress, refreshProgress, uploadArchive } from "../api/progress";
@@ -197,7 +200,32 @@ const loadError = ref(""),
   gitOpen = ref(false),
   repoUrl = ref("");
 
+const auth = useAuthStore();
 let pendingAssessment = null;
+let assessmentScope = "";
+
+function storePending(value) {
+  pendingAssessment = value;
+  if (!assessmentScope) return;
+  try {
+    if (value) sessionStorage.setItem(assessmentScope, JSON.stringify(value));
+    else sessionStorage.removeItem(assessmentScope);
+  } catch { /* The same page can still reconcile the request. */ }
+}
+
+function useAssessmentScope(teamId) {
+  const scope = auth.user?.id && teamId ? `zhidao:assessment:${auth.user.id}:${teamId}` : "";
+  if (scope === assessmentScope) return;
+  assessmentScope = scope;
+  pendingAssessment = null;
+  try {
+    const saved = scope && JSON.parse(sessionStorage.getItem(scope));
+    if (saved && ["zip", "git"].includes(saved.source) && /^[0-9a-f-]{36}$/i.test(saved.key)) {
+      pendingAssessment = saved;
+      needsCheck.value = true;
+    }
+  } catch { /* Ignore unavailable or malformed browser storage. */ }
+}
 
 const busy = computed(() => Boolean(activity.value));
 const repoChanged = computed(() => repoUrl.value.trim() !== (data.value?.repo_url || ""));
@@ -239,6 +267,7 @@ async function load(requestKey) {
   loadError.value = "";
   try {
     team.value = (await api.getMyTeam()).data.teams[0] || null;
+    useAssessmentScope(team.value?.id);
     if (!team.value) {
       data.value = current.value = null;
       return true;
@@ -279,7 +308,7 @@ async function checkResult() {
     needsCheck.value = false;
     const saved = data.value?.requested_snapshot;
     if (saved) {
-      pendingAssessment = null;
+      storePending(null);
       outcome.value = "已读取到新的评估记录 #" + saved.id + "，请核对使用的源码版本。";
       evaluated.value = true;
       await showSnapshot(saved);
@@ -296,12 +325,12 @@ async function assess(source) {
   const requestedArchive = source === "zip" ? data.value.archive?.id : null;
   const requestedRepo = source === "git" ? data.value.repo_url : null;
   if (pendingAssessment?.source !== source) {
-    pendingAssessment = { source, key: crypto.randomUUID() };
+    storePending({ source, key: crypto.randomUUID() });
   }
   const { data: result } = await refreshProgress(team.value.id, source, pendingAssessment.key);
   activity.value = "评估已保存，正在读取最新结果…";
   if (await load()) {
-    pendingAssessment = null;
+    storePending(null);
     const usedEvidence = result.metrics?.evidence;
     const changed = (requestedArchive && usedEvidence?.archive?.id !== requestedArchive)
       || (requestedRepo && usedEvidence?.repo_url !== requestedRepo);
@@ -325,7 +354,7 @@ function assessmentError(e, source) {
     needsCheck.value = true;
     error.value = "连接中断，暂时无法确认评估是否保存。请先查看最新结果，再决定是否重试。";
   } else {
-    if (e.response.status < 500 && e.response.status !== 409) pendingAssessment = null;
+    if (e.response.status < 500 && e.response.status !== 409) storePending(null);
     const recovery = source === "git" ? "请检查仓库是否公开后再刷新。"
       : "源码已保存，请点击「重新评估已上传源码」，无需再次上传。";
     error.value = recovery + " " + detail(e, "暂时无法评估。");
@@ -381,7 +410,7 @@ async function upload() {
     form.append("file", file.value);
     const { data: archive } = await uploadArchive(team.value.id, form);
     uploaded = true;
-    pendingAssessment = null;
+    storePending(null);
     data.value = { ...data.value, archive };
     file.value = null;
     if (fileInput.value) fileInput.value.value = "";
@@ -394,7 +423,9 @@ async function upload() {
   }
 }
 
-onMounted(load);
+onMounted(async () => {
+  if (await load() && needsCheck.value) await checkResult();
+});
 </script>
 <style scoped>
 .section-title, .source-actions, .snapshot-toolbar, .source-version, .git-method {

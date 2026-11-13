@@ -30,8 +30,10 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
                       LLM_LOCAL="true", DEEPSEEK_API_KEY="",
                       DEEPSEEK_BASE_URL=f"http://127.0.0.1:{args.port}/__fixture")
 
+    from app.core.security import hash_password  # noqa: E402
     from app.database import SessionLocal, engine  # noqa: E402
     from app.main import app  # noqa: E402
+    from app.models import User  # noqa: E402
     from app.seeds.seed import seed  # noqa: E402
 
     config = Config(str(root / "alembic.ini"))
@@ -39,6 +41,9 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
     command.upgrade(config, "head")
     with SessionLocal() as db:
         seed(db)
+        db.add(User(username="r4-admin", real_name="隔离导入管理员", role="admin",
+                    password_hash=hash_password("TestOnly-Admin!123"), must_change_password=False))
+        db.commit()
 
     @app.post("/__fixture/chat/completions", include_in_schema=False)
     async def model(request: Request):
@@ -72,6 +77,17 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
         with zipfile.ZipFile(buffer, "w") as archive:
             archive.writestr("api/main.py", "def health():\n    return {'status': 'ok'}\n")
         return Response(buffer.getvalue(), media_type="application/zip")
+
+    @app.get("/__fixture/accounts.xlsx", include_in_schema=False)
+    def accounts(invalid: bool = False):
+        book = Workbook()
+        book.active.append(["账号", "姓名", "角色", "初始密码"])
+        book.active.append(["r4-import-student", "隔离导入学生", "student", "TestOnly-Import!123"])
+        if invalid:
+            book.active.append(["r4-invalid", "隔离错误行", "unknown", "TestOnly-Import!123"])
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return Response(buffer.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     @app.get("/__fixture/teams.xlsx", include_in_schema=False)
     def teams():

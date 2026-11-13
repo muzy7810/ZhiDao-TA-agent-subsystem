@@ -377,13 +377,15 @@ const fmtTime = (iso) =>
     minute: "2-digit",
   });
 const starters = [
+  { id: "review-evidence", label: "为什么显示待核对？", question: "进度页显示「待核对」。我还没有在对话里提供任务书或源码。请告诉我先检查什么、应该提供哪种证据，以及如何确认能不能继续。" },
   { id: "planning", label: "把需求拆成任务", question: "我准备把任务书拆成团队任务。应该先明确哪些信息？请给我一个可以照着做的例子。" },
   { id: "evidence", label: "准备进度证据", question: "我想给老师提交可核对的进度证据。怎么区分已有成果、还没验证的部分和下一步？" },
   { id: "review", label: "提交前做自查", question: "我准备提交项目阶段成果。请给我三条可以实际操作的自查步骤，并说明要记录哪些结果。" },
 ];
 const visibleStarters = computed(() => {
   const requested = starters.find((s) => s.id === route.query.topic);
-  return requested ? [requested, ...starters.filter((s) => s !== requested)] : starters;
+  const general = starters.filter((s) => s.id !== "review-evidence");
+  return requested ? [requested, ...general.filter((s) => s !== requested)] : general;
 });
 function chooseStarter(starter) {
   if (input.value.trim()) return;
@@ -716,6 +718,7 @@ onMounted(loadData);
 <style scoped>
 .chat-page {
   height: calc(100dvh - 64px);
+  @media (max-width: 1199px) { height: calc(100dvh - 120px); }
   min-height: 480px;
   position: relative;
   border-bottom: 1px solid var(--ui-border);
@@ -1056,7 +1059,7 @@ onMounted(loadData);
 }
 @media (max-width: 767px) {
   .chat-page {
-    height: calc(100dvh - 60px);
+    height: calc(100dvh - 114px);
   }
   .chat-heading h1 {
     font-size: 18px;

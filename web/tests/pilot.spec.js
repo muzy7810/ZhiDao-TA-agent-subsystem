@@ -104,7 +104,7 @@ test('five roles carry evidence, approval, risk and reminder through the real ap
     await expect(page.getByRole('heading', { name: '先录入任务书' })).toBeVisible()
     await capture(page, '03-leader-375.png')
     await page.getByRole('link', { name: '去录入任务书' }).click()
-    await page.getByRole('button', { name: '录入任务书', exact: true }).click()
+    await expect(page.getByLabel('任务书正文')).toBeVisible()
     await page.getByLabel('导入任务书文件').setInputFiles({
       name: 'pilot.md', mimeType: 'text/markdown', buffer: Buffer.from(
         '# 浏览器验收任务书\n\n## 项目目标\n做一个健康检查页面并核对测试证据。\n\n## 周计划\n### 第1周\n- 实现健康检查接口\n### 第2周\n- 编写回归测试\n',
@@ -187,9 +187,10 @@ test('five roles carry evidence, approval, risk and reminder through the real ap
     await expect(page).toHaveURL(/\/admin\/dashboard$/)
     await page.goto('/admin/risks')
     await page.getByRole('button', { name: '扫描风险' }).click()
-    await expect(page.getByText(/完整结构扫描未发现测试文件/)).toBeVisible()
-    await page.locator('.el-card').filter({ hasText: /完整结构扫描未发现测试文件/ })
-      .getByRole('button', { name: '发送提醒' }).click()
+    const clue = page.locator('.el-card').filter({ hasText: /完整结构扫描未发现测试文件/ })
+      .filter({ has: page.getByRole('heading', { name: /^G01 ·/ }) })
+    await expect(clue).toBeVisible()
+    await clue.getByRole('button', { name: '发送提醒' }).click()
     const dialog = page.getByRole('dialog', { name: '发送站内提醒' })
     await dialog.getByLabel('标题').fill('浏览器验收：补测试记录')
     await dialog.getByRole('button', { name: '确认发送' }).click()
