@@ -156,7 +156,7 @@
           <li v-for="row in data.history" :key="row.id">
             <div>
               <strong>#{{ row.id }} · {{ time(row.snapshot_at) }}</strong>
-              <span>{{ row.metrics?.source === "git" ? "GitHub" : row.metrics?.source === "zip" ? "ZIP" : "来源未记录" }} · {{ row.progress_pct == null ? "待核对" : "参考估计 " + row.progress_pct + "%" }}</span>
+              <span>{{ row.metrics?.source === "git" ? "GitHub" : row.metrics?.source === "zip" ? "ZIP" : "来源未记录" }} · {{ row.progress_pct == null || row.metrics?.assessment_mode === "rule_fallback" ? "待核对" : "参考估计 " + row.progress_pct + "%" }}</span>
             </div>
             <el-button
               link

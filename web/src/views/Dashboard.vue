@@ -89,7 +89,7 @@
         />
         <p>成员 {{ t.member_count }} 人 · 指导助教：{{ t.ta_name || "未指定" }}</p>
         <p>{{ t.snapshot_at ? "最新快照：" + fmtTime(t.snapshot_at) : "尚未生成快照" }}</p>
-        <p class="team-action" v-if="t.health === 'review'">先核对任务书与源码是否属于同一项目。</p>
+        <p class="team-action" v-if="t.health === 'review'">先对照任务书和源码，核对要求是否已有实现和运行证据。</p>
         <p class="team-action" v-else-if="t.health === 'none'">引导学生先完成任务书与规划，再提交源码。</p>
         <RouterLink :to="'/admin/teams/' + t.id">
           {{ t.health === 'review' ? '核对证据与跟进 →' : '查看任务书、规划与进度依据 →' }}

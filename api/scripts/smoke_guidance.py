@@ -63,6 +63,8 @@ now = datetime.now(timezone.utc)
 for pct in [19.99, 20]:
     sample = ProgressSnapshot(id=99, progress_pct=pct, snapshot_at=now, metrics={})
     check("进度边界" + str(pct), bool(signals(sample, now=now)) == (pct < 20))
+sample = ProgressSnapshot(id=99, progress_pct=0, snapshot_at=now, metrics={"assessment_mode": "rule_fallback"})
+check("仅结构的低分不能产生低进度高风险", not signals(sample, now=now))
 sample = ProgressSnapshot(id=99, progress_pct=40, snapshot_at=now - timedelta(days=3), metrics={"commits_7d": 0})
 check("旧Git恰好3天失活", signals(sample, now=now)[0][0] == "no_activity")
 sample.snapshot_at += timedelta(seconds=1)

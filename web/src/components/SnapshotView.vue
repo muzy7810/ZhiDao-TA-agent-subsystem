@@ -1,7 +1,7 @@
 <template>
   <div class="snapshot-view" v-if="snapshot">
     <section class="finding" aria-label="评估发现">
-      <el-tag v-if="mismatch" type="warning" effect="plain">待核对 · 暂不估计</el-tag>
+      <el-tag v-if="mismatch || rulesOnly" type="warning" effect="plain">待核对 · 暂不估计</el-tag>
       <h3>{{ finding.title }}</h3>
       <p>{{ finding.description }}</p>
       <p class="assessment-note">
@@ -80,10 +80,10 @@
       <summary>查看估计、工期和详细依据</summary>
       <div class="snapshot-summary">
         <article>
-          <span>基于证据的进度估计</span
-          ><strong>{{ snapshot.progress_pct == null ? "待核对" : number(snapshot.progress_pct) }}<small v-if="snapshot.progress_pct != null">%</small></strong
+          <span>{{ rulesOnly ? "项目进展待核对" : "基于证据的进度估计" }}</span
+          ><strong>{{ snapshot.progress_pct == null || rulesOnly ? "待核对" : number(snapshot.progress_pct) }}<small v-if="snapshot.progress_pct != null && !rulesOnly">%</small></strong
           ><el-progress
-            v-if="snapshot.progress_pct != null"
+            v-if="snapshot.progress_pct != null && !rulesOnly"
             :percentage="Number(snapshot.progress_pct)"
             :show-text="false"
           />
@@ -109,11 +109,11 @@
         <article>
           <span>与工期参考偏差</span
           ><strong :class="{ negative: schedule.gap_pct < -10 }"
-            >{{ schedule.configured ? signed(schedule.gap_pct) : "—"
-            }}<small v-if="schedule.gap_pct != null">pp</small></strong
+            >{{ schedule.configured && !rulesOnly ? signed(schedule.gap_pct) : "—"
+            }}<small v-if="schedule.gap_pct != null && !rulesOnly">pp</small></strong
           >
           <p>
-            {{ schedule.status || "等待评估"
+            {{ rulesOnly ? "缺少可核对的项目进度" : schedule.status || "等待评估"
             }}{{
               schedule.configured ? ` · 剩余 ${schedule.remaining_days} 天` : ""
             }}
@@ -141,7 +141,7 @@
           <strong>{{
             m.assessment_mode === "review" ? "暂不估计完成度" : m.model
               ? `规则 ${m.rule?.progress ?? "—"}% × 50% ＋ 模型 ${m.model.progress}% × 50%`
-              : `本次采用规则层：${snapshot.progress_pct}%`
+              : `源码结构检查：${m.rule?.structure_score ?? "—"} 分（不代表项目完成）`
           }}</strong>
           <p>{{ m.rule?.formula || "旧快照未保存计算公式" }}</p>
         </div>
@@ -276,11 +276,16 @@ const props = defineProps({ snapshot: Object });
 const m = computed(() => props.snapshot?.metrics || {}),
   e = computed(() => m.value.evidence || {}),
   schedule = computed(() => m.value.schedule || {});
+const rulesOnly = computed(() => m.value.assessment_mode === "rule_fallback");
 const mismatch = computed(() => m.value.evidence_alignment === "mismatch");
 const finding = computed(() => {
   if (mismatch.value) return {
     title: "源码可能与任务书不符",
     description: "请核对任务书目标和所提交的源码。如果选错了版本或仓库，请更新源码后重新评估。",
+  };
+  if (rulesOnly.value && e.value.taskbook) return {
+    title: "已记录本次项目资料和源码检查",
+    description: "本次只检查了结构，无法确认实现是否符合任务书。请逐项核对源码和实际运行记录。",
   };
   if (props.snapshot?.progress_pct == null) return {
     title: "这份记录没有进度估计",

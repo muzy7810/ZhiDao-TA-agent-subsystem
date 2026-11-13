@@ -16,7 +16,9 @@ def signals(snapshot, archive=None, now=None, *, activity_archive=None):
     now = now or datetime.now(UTC)
     metrics = snapshot.metrics or {}
     output = []
-    if snapshot.progress_pct is not None and float(snapshot.progress_pct) < 20:
+    if (metrics.get("assessment_mode") != "rule_fallback"
+            and metrics.get("evidence_alignment") != "mismatch"
+            and snapshot.progress_pct is not None and float(snapshot.progress_pct) < 20):
         output.append(("progress_lag", "high", f"快照#{snapshot.id}估计完成度{snapshot.progress_pct}%，低于20%规则线；需结合工期核实。",
                        "对照研究规划补齐核心里程碑，必要时联系助教调整范围。"))
     commits = metrics.get("commits_7d")
