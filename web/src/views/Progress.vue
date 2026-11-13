@@ -5,6 +5,7 @@
       description="查看本组目前发现的问题、接下来要做什么，以及每次评估的依据。"
     >
       <template #actions>
+        <el-button v-if="data?.history?.length" @click="historyHeading?.focus()">评估历史</el-button>
         <el-button v-if="data" @click="focusSource">提交源码</el-button>
         <RouterLink class="el-button" to="/team">项目与任务书</RouterLink>
       </template>
@@ -28,6 +29,8 @@
             {{ isLatest ? "最新快照" : "历史快照" }}
           </h2>
           <span>#{{ current.id }} · {{ time(current.snapshot_at) }}</span>
+          <el-tag effect="plain">{{ m.source === 'git' ? 'GitHub' : m.source === 'zip' ? 'ZIP' : '来源未记录' }}</el-tag>
+          <el-tag v-if="evidence.taskbook?.version" effect="plain">任务书 v{{ evidence.taskbook.version }}</el-tag>
           <el-button
             v-if="!isLatest"
             :disabled="busy || loading"
@@ -51,7 +54,7 @@
             <RouterLink v-else-if="!data.taskbookId" class="el-button" to="/team">补齐任务书</RouterLink>
             <RouterLink v-else-if="!data.plan" class="el-button" to="/plan">查看规划准备情况</RouterLink>
             <RouterLink v-else class="el-button" to="/plan">回到研究规划执行</RouterLink>
-            <RouterLink class="el-button" to="/chat?topic=evidence">问助教怎么核对</RouterLink>
+            <RouterLink v-if="m.evidence_alignment !== 'mismatch' && m.assessment_mode !== 'rule_fallback'" class="el-button" to="/chat?topic=evidence">问助教怎么核对</RouterLink>
           </template>
         </SnapshotView>
       </section>
@@ -63,6 +66,27 @@
         title="还没有进度记录"
         description="上传本组源码后，智导会检查代码结构并给出核对建议。先有任务书和规划，结果更容易对照。"
       />
+
+      <el-card v-if="data.history?.length" shadow="never" class="history-panel">
+        <template #header><h2 ref="historyHeading" tabindex="-1">评估历史</h2></template>
+        <p class="caption">记录保留了评估当时的资料。任务书、规划或源码不同，不能直接比较估算分数。</p>
+        <ul class="history-list">
+          <li v-for="row in data.history" :key="row.id">
+            <div>
+              <strong>#{{ row.id }} · {{ time(row.snapshot_at) }} <span v-if="row.id === data.current?.id" class="current-mark">最新</span></strong>
+              <span>任务书 {{ row.metrics?.evidence?.taskbook?.version ? 'v' + row.metrics.evidence.taskbook.version : '未记录' }} · 规划 {{ row.metrics?.evidence?.plan_version ? 'v' + row.metrics.evidence.plan_version : '未记录' }}</span>
+              <span>{{ row.metrics?.source === "git" ? "GitHub" : row.metrics?.source === "zip" ? "ZIP" : "来源未记录" }} · {{ row.progress_pct == null || row.metrics?.assessment_mode === "rule_fallback" ? "待核对" : "参考估计 " + row.progress_pct + "%" }}</span>
+            </div>
+            <el-button
+              link
+              type="primary"
+              :disabled="busy || loading"
+              :aria-label="'查看快照' + row.id + '的依据'"
+              @click="showSnapshot(row)"
+            >查看依据</el-button>
+          </li>
+        </ul>
+      </el-card>
 
       <el-card class="source-upload" shadow="never">
         <template #header>
@@ -151,25 +175,6 @@
         </div>
       </el-card>
 
-      <el-card v-if="data.history?.length" shadow="never" class="history-panel">
-        <template #header><h2>历史快照</h2></template>
-        <p class="caption">记录保留了评估当时的资料。任务书、规划或源码不同，不能直接比较估算分数。</p>
-        <ul class="history-list">
-          <li v-for="row in data.history" :key="row.id">
-            <div>
-              <strong>#{{ row.id }} · {{ time(row.snapshot_at) }}</strong>
-              <span>{{ row.metrics?.source === "git" ? "GitHub" : row.metrics?.source === "zip" ? "ZIP" : "来源未记录" }} · {{ row.progress_pct == null || row.metrics?.assessment_mode === "rule_fallback" ? "待核对" : "参考估计 " + row.progress_pct + "%" }}</span>
-            </div>
-            <el-button
-              link
-              type="primary"
-              :disabled="busy || loading"
-              :aria-label="'查看快照' + row.id + '的依据'"
-              @click="showSnapshot(row)"
-            >查看依据</el-button>
-          </li>
-        </ul>
-      </el-card>
     </template>
   </section>
 </template>
@@ -197,6 +202,7 @@ const loadError = ref(""),
   fileInput = ref(null),
   sourceHeading = ref(null),
   resultHeading = ref(null),
+  historyHeading = ref(null),
   gitOpen = ref(false),
   repoUrl = ref("");
 
@@ -468,4 +474,5 @@ onMounted(async () => {
 .history-list span { color: var(--ui-secondary); font-size: 12px; margin-top: 4px; }
 .history-list .el-button { min-height: 32px; }
 h2[tabindex="-1"]:focus { outline: 2px solid var(--ui-primary); outline-offset: 4px; scroll-margin-top: 84px; }
+.history-list .current-mark { display: inline-block; margin-inline-start: 6px; padding: 1px 8px; border-radius: 12px; background: #edf4ff; color: var(--ui-primary); }
 </style>

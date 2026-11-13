@@ -44,7 +44,7 @@
         <RouterLink to="/team">查看最新任务书</RouterLink>
       </div>
       <div v-else-if="current" class="plan-context">
-        <p>{{ doneCount }}/{{ current.tasks.length }} 项标记完成 · 由组员更新，不能作为验收结果。</p>
+        <p>任务状态由组员更新，不能作为验收结果。</p>
         <RouterLink to="/progress">有阶段成果？提交源码</RouterLink>
       </div>
       <TaskRequests
@@ -99,8 +99,28 @@
         </div>
       </div>
 
-      <div v-if="current" class="board">
-        <div v-for="ms in board" :key="ms.name" class="board-col">
+      <section v-if="current" class="task-finder" aria-label="查找任务">
+        <div class="finder-heading">
+          <div>
+            <h2>{{ historical ? '历史任务' : '本组任务' }}</h2>
+            <p aria-live="polite">{{ matchedCount }} / {{ current.tasks.length }} 项 · {{ doneCount }} 项标记完成</p>
+          </div>
+          <el-button v-if="!historical" @click="openAdd(milestoneFilter || milestones[0])">
+            {{ isLeader ? '新增任务' : '申请新增任务' }}
+          </el-button>
+        </div>
+        <div class="finder-fields">
+          <label>搜索任务 <input v-model="taskQuery" type="search" placeholder="任务名称或说明" /></label>
+          <label>状态 <select v-model="taskFilter"><option value="">全部状态</option><option v-for="(label, key) in STATUS" :key="key" :value="key">{{ label }}</option></select></label>
+          <label>里程碑 <select v-model="milestoneFilter"><option value="">全部里程碑</option><option v-for="name in milestones" :key="name" :value="name">{{ name }}</option></select></label>
+        </div>
+        <p v-if="bulkOpen && selected.length" class="finder-selection" role="status">已选 {{ selected.length }} 项，切换筛选不会取消已选任务。<button type="button" @click="selected = []">清空选择</button></p>
+      </section>
+      <el-empty v-if="current && !matchedCount" :description="current.tasks.length ? '没有符合筛选条件的任务' : '这个版本还没有任务'">
+        <el-button v-if="current.tasks.length" @click="resetFilters">清除筛选</el-button>
+      </el-empty>
+      <div v-if="current" class="board task-board">
+        <div v-for="ms in filteredBoard" :key="ms.name" class="board-col">
           <div class="col-head">
             <span class="col-name">{{ ms.name }}</span>
             <span class="col-count">{{ ms.tasks.length }}</span>
@@ -197,6 +217,7 @@
       :title="editing ? '编辑任务' : isLeader ? '新建任务' : '申请新增任务'"
       width="min(480px, calc(100vw - 32px))"
     >
+      <el-alert v-if="taskFormError" type="error" :title="taskFormError" :closable="false" />
       <el-form label-width="70px">
         <el-form-item label="里程碑">
           <el-input
@@ -282,6 +303,7 @@ const isLeader = ref(false),
 const latestTaskBookId = ref(null);
 const dlgVisible = ref(false);
 const editing = ref(null);
+const taskFormError = ref("");
 const form = ref({
   milestone: "",
   title: "",
@@ -295,9 +317,18 @@ const requestPanel = ref(null);
 const route = useRoute();
 const savingStatus = ref(new Set());
 const statusError = ref(null);
+const taskQuery = ref("");
+const taskFilter = ref("");
+const milestoneFilter = ref("");
+function resetFilters() {
+  taskQuery.value = "";
+  taskFilter.value = "";
+  milestoneFilter.value = "";
+}
 const historical = computed(() => current.value && current.value.version !== versions.value.at(-1)?.version);
 async function revealTarget() {
   if (!/^#(?:task-requests|task-\d+)$/.test(route.hash)) return;
+  if (/^#task-\d+$/.test(route.hash)) resetFilters();
   await nextTick();
   const target = document.getElementById(route.hash.slice(1));
   target?.focus({ preventScroll: true });
@@ -322,6 +353,21 @@ const board = computed(() => {
   }
   return cols;
 });
+const milestones = computed(() => board.value.map((item) => item.name));
+const filteredBoard = computed(() => {
+  const query = taskQuery.value.trim().toLocaleLowerCase();
+  return board.value
+    .filter((item) => !milestoneFilter.value || item.name === milestoneFilter.value)
+    .map((item) => ({
+      ...item,
+      tasks: item.tasks.filter((task) =>
+        (!taskFilter.value || task.status === taskFilter.value) &&
+        (!query || [task.title, task.description].some((text) => text?.toLocaleLowerCase().includes(query))),
+      ),
+    }))
+    .filter((item) => item.tasks.length);
+});
+const matchedCount = computed(() => filteredBoard.value.reduce((n, item) => n + item.tasks.length, 0));
 const doneCount = computed(() =>
   current.value
     ? current.value.tasks.filter((t) => t.status === "done").length
@@ -335,6 +381,7 @@ async function loadPlan(keepVersion = true) {
   metaError.value = "";
   try {
     const { data } = await api.getPlan(keepVersion ? viewVersion.value : null);
+    if (data.current?.version !== current.value?.version) resetFilters();
     current.value = data.current;
     statusError.value = null;
     selected.value = [];
@@ -416,6 +463,7 @@ function openAdd(milestone) {
     return;
   }
   editing.value = null;
+  taskFormError.value = "";
   form.value = {
     milestone: milestone || "",
     title: "",
@@ -428,6 +476,7 @@ function openAdd(milestone) {
 
 function openEdit(t) {
   editing.value = t;
+  taskFormError.value = "";
   form.value = {
     milestone: t.milestone,
     title: t.title,
@@ -439,8 +488,10 @@ function openEdit(t) {
 }
 
 async function saveTask() {
+  if (saving.value) return;
+  taskFormError.value = "";
   if (!form.value.milestone.trim() || !form.value.title.trim()) {
-    ElMessage.warning("里程碑和任务名必填");
+    taskFormError.value = "请填写里程碑和任务名。";
     return;
   }
   saving.value = true;
@@ -457,7 +508,7 @@ async function saveTask() {
     await loadPlan();
     await requestPanel.value?.load();
   } catch (e) {
-    ElMessage.error(detail(e, "保存失败"));
+    taskFormError.value = detail(e, "任务暂未确认保存，请核对后重试");
   } finally {
     saving.value = false;
   }
@@ -485,3 +536,27 @@ async function initialize() {
 }
 onMounted(initialize);
 </script>
+
+
+<style scoped>
+.task-finder { display: grid; gap: 16px; margin: 14px 0; padding: 16px 20px; border: 1px solid var(--ui-border, #dfe6f0); border-radius: 12px; background: #fff; }
+.finder-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.finder-heading h2, .finder-heading p { margin: 0; }
+.finder-heading p, .finder-selection { color: var(--ui-secondary); font-size: 13px; }
+.finder-fields { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: 12px; }
+.finder-fields label { min-width: 0; display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.finder-fields :is(input, select) { width: 100%; min-width: 0; min-height: 42px; border: 1px solid #c7d3e2; border-radius: 6px; background: #fff; color: inherit; font: inherit; padding: 8px; }
+.finder-selection { margin: 0; }
+.finder-selection button { margin-inline-start: 8px; border: 0; background: transparent; color: var(--ui-primary); font: inherit; cursor: pointer; }
+.task-board { grid-template-columns: 1fr !important; }
+.task-board .board-col { min-width: 0; background: #f8fafd; }
+.task-board .col-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; }
+.task-board .task-card { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.task-board .add-btn { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 740px) {
+  .task-finder { padding: 12px; }
+  .finder-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .finder-fields label:first-child { grid-column: 1 / -1; }
+  .task-board .col-body { grid-template-columns: 1fr; }
+}
+</style>
