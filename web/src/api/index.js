@@ -27,6 +27,8 @@ const detail = (e, fallback) => {
 }
 
 export const api = {
+  getEntryOptions: () => http.get('/auth/entry-options'),
+  demoLogin: (roleKey) => http.post('/auth/demo-login', { role_key: roleKey }),
   login: (data) => http.post('/auth/login', data),
   changePassword: (data) => http.post('/auth/change-password', data),
   getMyTeam: () => http.get('/teams/my'),

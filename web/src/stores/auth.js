@@ -13,8 +13,7 @@ export const useAuthStore = defineStore('auth', {
       ({ admin: '管理员', teacher: '教师', ta: '助教', student: '学生' })[s.user?.role] || s.user?.role,
   },
   actions: {
-    async login(username, password) {
-      const { data } = await api.login({ username, password })
+    applySession(data) {
       this.token = data.access_token
       this.user = data.user
       this.mustChangePassword = data.must_change_password
@@ -22,6 +21,14 @@ export const useAuthStore = defineStore('auth', {
       localStorage.setItem('user', JSON.stringify(data.user))
       localStorage.setItem('mustChangePassword', data.must_change_password ? '1' : '0')
       return data
+    },
+    async login(username, password) {
+      const { data } = await api.login({ username, password })
+      return this.applySession(data)
+    },
+    async demoLogin(roleKey) {
+      const { data } = await api.demoLogin(roleKey)
+      return this.applySession(data)
     },
     async changePassword(oldPwd, newPwd) {
       const { data } = await api.changePassword({ old_password: oldPwd, new_password: newPwd })

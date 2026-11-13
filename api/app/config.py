@@ -49,6 +49,8 @@ class Settings:
     APP_ENV: str = os.getenv("APP_ENV", "development")
     APP_NAME: str = "智导·多智能体智能助教子系统"
     API_V1_PREFIX: str = "/api/v1"
+    DEMO_LOGIN_ENABLED: bool = os.getenv("DEMO_LOGIN_ENABLED", "false").lower() == "true"
+    ACCOUNT_REQUEST_URL: str = os.getenv("ACCOUNT_REQUEST_URL", "").strip()
 
     SECRET_KEY: str = _signing_key()
     JWT_ALGORITHM: str = "HS256"
@@ -86,6 +88,8 @@ def validate_production() -> None:
         raise RuntimeError("APP_ENV 必须为 development、test 或 production")
     if settings.APP_ENV != "production":
         return
+    if settings.DEMO_LOGIN_ENABLED:
+        raise RuntimeError("生产环境禁止启用隔离内测登录")
     from sqlalchemy.engine import make_url
     url = make_url(settings.DATABASE_URL)
     if url.get_backend_name() != "postgresql" or not url.password or (

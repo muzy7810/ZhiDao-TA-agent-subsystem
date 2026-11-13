@@ -41,7 +41,8 @@ else:
 
 os.environ.update(APP_ENV="test", DATABASE_URL="sqlite:///" + db_file.as_posix(),
                   SOURCE_ARCHIVE_DIR=str(dest / "archives"), SCHEDULER_ENABLED="false",
-                  SECRET_KEY=login["signing_key"], LLM_LOCAL="false", DEEPSEEK_API_KEY="")
+                  SECRET_KEY=login["signing_key"], LLM_LOCAL="false", DEEPSEEK_API_KEY="",
+                  DEMO_LOGIN_ENABLED="true")
 sys.path.insert(0, str(root))
 
 import uvicorn  # noqa: E402

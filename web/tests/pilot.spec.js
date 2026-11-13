@@ -43,13 +43,6 @@ test('five roles carry evidence, approval, risk and reminder through the real ap
   const archive = await (await request.get(fixtureOrigin + '/__fixture/source.zip')).body()
 
   await withRole(browser, desktop, 'admin', 'Admin@123456', async page => {
-    const dialog = page.getByRole('dialog', { name: '首次登录，请修改初始密码' })
-    await expect(dialog).toBeVisible()
-    expect((await requestApi(page, 'GET', '/admin/users')).status()).toBe(403)
-    await dialog.getByLabel('原密码', { exact: true }).fill('Admin@123456')
-    await dialog.getByLabel('新密码', { exact: true }).fill('BrowserOnly-Admin!567')
-    await dialog.getByLabel('确认新密码', { exact: true }).fill('BrowserOnly-Admin!567')
-    await dialog.getByRole('button', { name: '确认修改' }).click()
     await expect(page).toHaveURL(/\/admin\/users$/)
     await expect(page.getByRole('heading', { name: /账号/ })).toBeVisible()
     await capture(page, '01-admin-1440.png')
@@ -70,7 +63,7 @@ test('five roles carry evidence, approval, risk and reminder through the real ap
   })
 
   await withRole(browser, phone, 'browser88', 'BrowserOnly-Stu!567', async page => {
-    const reset = page.getByRole('dialog', { name: '首次登录，请修改初始密码' })
+    const reset = page.getByRole('dialog', { name: '首次登录：设置你自己的密码' })
     await reset.getByLabel('原密码', { exact: true }).fill('BrowserOnly-Stu!567')
     await reset.getByLabel('新密码', { exact: true }).fill('BrowserOnly-Changed!908')
     await reset.getByLabel('确认新密码', { exact: true }).fill('BrowserOnly-Changed!908')

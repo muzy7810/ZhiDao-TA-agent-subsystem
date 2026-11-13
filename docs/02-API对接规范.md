@@ -214,3 +214,11 @@ POST /plan/generate新增mode=ai|auto|taskbook，默认ai保持旧契约；网�
 - `POST /progress/{team_id}/refresh` 可选 `request_key`（UUID）；按组和发起者复用原快照，即便有更新的快照；同键换 ZIP/Git 返回 409，并发繁忙可用同键重试。`GET /progress/{team_id}?request_key=…` 返回当前账号的 `requested_snapshot` 或 null，与本组最新 `current` 独立。
 - 旧规划的直接编辑、删除、批量及未处理删除申请的通过返回 409；申请仍可驳回、当前规划仍可正常写。用同组旧任务书新建规划返回 409，跨组或不存在的资源仍 404。
 - `assessment_mode=rule_fallback` 的快照可保留原规则值和源码结构依据；新结果不计算工期偏差，`GET /dashboard/teams` 返回 `health=review`、`progress_pct=null`，扫描不会据此新建低进度高风险。测试结构、源码活动是独立线索。同一已处置的测试结构证据不因重复扫描或同一归档重评而重开；新证据仍可出现。旧风险与快照不回写。
+
+## 2026-11-13 RC 登录入口与隔离内测
+
+- `GET /auth/entry-options`：公开只读接口。始终返回管理员统一开通账号的说明和可选 `account_access.request_url`；只有 `APP_ENV=test` 且后端显式设置 `DEMO_LOGIN_ENABLED=true` 时才返回五个固定演示角色。响应不含密码、JWT 或数据库位置。
+- `POST /auth/demo-login`：请求体 `{role_key}`，只接受 `admin|teacher|ta|student_leader|student_member`。后端同时校验演示开关、测试环境、本机回环来源、账号状态/角色及学生组长身份；返回普通 `LoginOut`。任一条件不满足时不开放或拒绝，生产配置中出现演示开关会阻止启动。
+- 演示角色固定映射为 `admin`、`teacher001`、`ta001`、`stu201`（G02 组长）和 `stu202`（G02 组员）；前端只展示角色、用户名和权限建议，不持有测试口令。`serve_rc_demo.py` 在只读复制的数据库副本上统一生成随机口令并关闭首登改密；原库不变。
+- 普通环境不开放匿名注册。登录页的 `entry-options.account_access` 必须解释由课程管理员开通；`ACCOUNT_REQUEST_URL` 仅接受 `https://`、`http://` 或 `mailto:`，用于可选的课程申请入口。
+- 生产环境 `DEMO_LOGIN_ENABLED` 必须为 false；前端不能仅靠隐藏按钮保护演示登录。新的生产配置回归会把 true 视为启动错误。

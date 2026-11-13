@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import os
+import secrets
 import sys
 import tempfile
 import zipfile
@@ -27,6 +28,7 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
     os.environ.update(APP_ENV="test", DATABASE_URL="sqlite:///" + (Path(scratch) / "test.db").as_posix(),
                       SOURCE_ARCHIVE_DIR=str(Path(scratch) / "archives"), SCHEDULER_ENABLED="false",
                       SECRET_KEY="browser-fixture-only-fixed-signing-key",
+                      DEMO_LOGIN_ENABLED="true",
                       LLM_LOCAL="true", DEEPSEEK_API_KEY="",
                       DEEPSEEK_BASE_URL=f"http://127.0.0.1:{args.port}/__fixture")
 
@@ -41,8 +43,12 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
     command.upgrade(config, "head")
     with SessionLocal() as db:
         seed(db)
+        db.query(User).filter_by(username="admin").update({User.must_change_password: False})
         db.add(User(username="r4-admin", real_name="隔离导入管理员", role="admin",
                     password_hash=hash_password("TestOnly-Admin!123"), must_change_password=False))
+        first_login_password = secrets.token_urlsafe(24)
+        db.add(User(username="first-login", real_name="首次登录体验", role="student",
+                    password_hash=hash_password(first_login_password), must_change_password=True))
         db.commit()
 
     @app.post("/__fixture/chat/completions", include_in_schema=False)
@@ -77,6 +83,10 @@ with tempfile.TemporaryDirectory(prefix="zd_browser_") as scratch:
         with zipfile.ZipFile(buffer, "w") as archive:
             archive.writestr("api/main.py", "def health():\n    return {'status': 'ok'}\n")
         return Response(buffer.getvalue(), media_type="application/zip")
+
+    @app.get("/__fixture/first-login", include_in_schema=False)
+    def first_login():
+        return {"username": "first-login", "password": first_login_password}
 
     @app.get("/__fixture/accounts.xlsx", include_in_schema=False)
     def accounts(invalid: bool = False):
