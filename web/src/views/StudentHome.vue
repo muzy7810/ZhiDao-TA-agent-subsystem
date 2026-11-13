@@ -24,7 +24,7 @@
         <ol class="stages">
           <li><RouterLink to="/team">1. 任务书</RouterLink><span>{{ book ? "当前 v" + book.version : "待录入" }}</span></li>
           <li><RouterLink to="/plan">2. 规划与任务</RouterLink><span>{{ plan ? (outdated ? "依据待核对" : done + "/" + plan.tasks.length + " 项已完成") : "待生成" }}</span></li>
-          <li><RouterLink to="/progress">3. 提交成果</RouterLink><span>提交源码或查看建议</span></li>
+          <li><RouterLink to="/progress">3. 提交成果</RouterLink><span>{{ evidenceSummary }}</span></li>
         </ol>
       </section>
       <div class="home-links">
@@ -38,13 +38,25 @@
 <script setup>
 import { computed, inject, onMounted, ref } from "vue";
 import { api, detail } from "../api";
+import { formatTime } from "../utils/time";
+import { getProgress } from "../api/progress";
 import { workflows } from "../api/workflows";
 
-const loading = ref(true), error = ref(""), team = ref(null), book = ref(null), plan = ref(null), requests = ref([]);
+const loading = ref(true), error = ref(""), team = ref(null), book = ref(null), plan = ref(null), requests = ref([]), snapshot = ref(null), evidenceState = ref("loading");
 const unread = inject("workspaceUnread", ref(0));
 const pending = computed(() => requests.value.filter((row) => row.status === "pending").length);
 const done = computed(() => plan.value?.tasks.filter((task) => task.status === "done").length ?? 0);
 const outdated = computed(() => !!(plan.value && book.value && plan.value.task_book_id !== book.value.id));
+const evidenceSummary = computed(() => {
+  const row = snapshot.value;
+  if (evidenceState.value === "loading") return "正在读取评估记录…";
+  if (evidenceState.value === "error") return "评估状态暂不可用";
+  if (!row) return "尚未生成评估";
+  const metrics = row.metrics || {};
+  const mode = metrics.evidence_alignment === "mismatch" || metrics.assessment_mode === "rule_fallback" || row.progress_pct == null ? "证据待核对" : "已有评估";
+  const source = { zip: "ZIP", git: "GitHub" }[metrics.source];
+  return [mode, source, formatTime(row.snapshot_at)].filter(Boolean).join(" · ");
+});
 const next = computed(() => {
   const leader = team.value?.is_leader;
   if (leader && pending.value) return ["有 " + pending.value + " 项任务变更待审批", "先核对申请内容，通过后才会更新本组任务。", { path: "/plan", hash: "#task-requests" }, "查看待审批申请"];
@@ -73,6 +85,11 @@ async function load() {
     book.value = books.data.items[0] || null;
     plan.value = planning.data.current;
     requests.value = approvals.data;
+    evidenceState.value = "loading";
+    getProgress(team.value.id, 1).then(({ data }) => {
+      snapshot.value = data.current;
+      evidenceState.value = "ready";
+    }).catch(() => { evidenceState.value = "error"; });
   } catch (e) {
     error.value = detail(e, "暂时无法读取项目状态，请重新加载。");
   } finally {
