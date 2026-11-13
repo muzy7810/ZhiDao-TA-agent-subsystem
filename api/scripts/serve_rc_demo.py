@@ -14,6 +14,11 @@ parser.add_argument("source", type=Path, help="directory containing dev.db and a
 parser.add_argument("copy", type=Path, help="new directory outside source and repository")
 parser.add_argument("--port", type=int, default=18250)
 parser.add_argument("--resume", action="store_true", help="reuse this prepared copy after stopping it")
+parser.add_argument(
+    "--live-model",
+    action="store_true",
+    help="use the loopback Qwen-compatible endpoint instead of disabling model calls",
+)
 args = parser.parse_args()
 source, dest = args.source.resolve(), args.copy.resolve()
 root = Path(__file__).resolve().parents[1]
@@ -39,10 +44,30 @@ else:
     shutil.copytree(archive_dir, dest / "archives")
     login = {"password": secrets.token_urlsafe(18), "signing_key": secrets.token_urlsafe(40)}
 
-os.environ.update(APP_ENV="test", DATABASE_URL="sqlite:///" + db_file.as_posix(),
-                  SOURCE_ARCHIVE_DIR=str(dest / "archives"), SCHEDULER_ENABLED="false",
-                  SECRET_KEY=login["signing_key"], LLM_LOCAL="false", DEEPSEEK_API_KEY="",
-                  DEMO_LOGIN_ENABLED="true")
+model_settings = {
+    "LLM_LOCAL": "true" if args.live_model else "false",
+    "DEEPSEEK_API_KEY": os.getenv(
+        "ZHIDAO_DEMO_MODEL_KEY", "sk-anything" if args.live_model else ""
+    ),
+    "DEEPSEEK_BASE_URL": os.getenv(
+        "ZHIDAO_DEMO_MODEL_BASE_URL",
+        "http://127.0.0.1:9002/v1" if args.live_model else "https://api.deepseek.com",
+    ),
+    "DEEPSEEK_MODEL": os.getenv(
+        "ZHIDAO_DEMO_MODEL_NAME", "Qwen3-8B" if args.live_model else "deepseek-chat"
+    ),
+}
+os.environ.update(
+    {
+        "APP_ENV": "test",
+        "DATABASE_URL": "sqlite:///" + db_file.as_posix(),
+        "SOURCE_ARCHIVE_DIR": str(dest / "archives"),
+        "SCHEDULER_ENABLED": "false",
+        "SECRET_KEY": login["signing_key"],
+        "DEMO_LOGIN_ENABLED": "true",
+        **model_settings,
+    }
+)
 sys.path.insert(0, str(root))
 
 import uvicorn  # noqa: E402
@@ -66,4 +91,9 @@ if not args.resume:
                    "w", encoding="utf-8") as handle:
         json.dump(login, handle)
 print(f"Local credentials: {credentials}. Do not share this file.", flush=True)
+print(
+    f"Model mode: local={model_settings['LLM_LOCAL']}, "
+    f"model={model_settings['DEEPSEEK_MODEL']}",
+    flush=True,
+)
 uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
