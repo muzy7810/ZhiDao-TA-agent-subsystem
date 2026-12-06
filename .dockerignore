@@ -1,0 +1,23 @@
+# Allow only application inputs into the cloud build context.
+**
+!Dockerfile
+!api/
+!api/requirements.txt
+!api/alembic.ini
+!api/z3_app.py
+!api/app/
+!api/app/**
+!api/alembic/
+!api/alembic/**
+!web/
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/vite.config.js
+!web/src/
+!web/src/**
+!deploy/
+!deploy/tencent-cloud/
+!deploy/tencent-cloud/start.sh
+**/__pycache__/
+**/*.pyc
